@@ -1,0 +1,30 @@
+fastapi[all]==0.115.4
+uvicorn[standard]==0.32.1
+SQLAlchemy==2.0.36
+asyncpg==0.30.0
+psycopg2-binary==2.9.10
+alembic==1.14.0
+pydantic[email]==2.14.4
+pydantic-settings==2.6.1
+python-multipart==0.0.17
+bcrypt==5.0.0
+python-jose[cryptography]==3.3.0
+python-dotenv==1.0.1
+redis==5.2.0
+celery[redis]==5.4.0
+# kombu >= 5.5 requires redis-py >= 6.1; keep the pair consistent.
+kombu==5.4.2
+ffmpeg-python==0.2.0
+pymupdf==1.24.13
+python-pptx==1.0.2
+cairosvg==2.7.1
+pillow==11.2.1
+httpx==0.29.0
+# AI provider: current Google GenAI SDK (free-tier Gemini models supported)
+google-genai==2.33.0
+# Optional: local whisper transcription
+# openai-whisper==20240930
+# Tests
+pytest==8.3.3
+pytest-asyncio==0.24.0
+aiosqlite==0.22.1

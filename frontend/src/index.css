@@ -1,0 +1,144 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Global RawBlock Reset ── */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+html {
+  font-family: 'Work Sans', sans-serif;
+  font-size: 16px;
+  background-color: #ffffff;
+  color: #000000;
+}
+
+body {
+  min-height: 100vh;
+  background: #ffffff;
+}
+
+/* ── Typography ── */
+h1 { font-family: 'Archivo Black', sans-serif; font-size: 64px; line-height: 1.0; }
+h2 { font-family: 'Archivo Black', sans-serif; font-size: 48px; line-height: 1.05; }
+h3 { font-family: 'Archivo Black', sans-serif; font-size: 32px; line-height: 1.1; }
+h4 { font-family: 'Work Sans', sans-serif; font-size: 22px; font-weight: 600; line-height: 1.2; }
+
+a { color: #0000FF; text-decoration: underline; }
+a:hover { color: #0000FF; }
+
+/* ── Buttons ── */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 24px;
+  font-family: 'Work Sans', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  background: #000000;
+  color: #ffffff;
+  border: 3px solid #000000;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+.btn-primary:hover { background: #ffffff; color: #000000; }
+.btn-primary:active { border-width: 5px; }
+.btn-primary:disabled { background: #f0f0f0; color: #999; border-color: #cccccc; cursor: not-allowed; }
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 24px;
+  font-family: 'Work Sans', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  background: #ffffff;
+  color: #000000;
+  border: 3px solid #000000;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+.btn-secondary:hover { background: #000000; color: #ffffff; }
+.btn-secondary:disabled { background: #f0f0f0; color: #999; border-color: #cccccc; cursor: not-allowed; }
+
+.btn-destructive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 24px;
+  font-family: 'Work Sans', sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  background: #FF0000;
+  color: #ffffff;
+  border: 3px solid #000000;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+.btn-destructive:hover { background: #000000; color: #FF0000; }
+
+/* ── Inputs ── */
+.input {
+  width: 100%;
+  background: #F0F0F0;
+  color: #000000;
+  border: 3px solid #000000;
+  font-family: 'Space Mono', monospace;
+  font-size: 15px;
+  padding: 10px 12px;
+  outline: none;
+  transition: border-width 0.05s, background 0.1s;
+}
+.input:hover { background: #E8E8E8; }
+.input:focus { border-width: 5px; }
+.input.error { border-color: #FF0000; }
+.input:disabled { border-color: #CCCCCC; background: #F5F5F5; }
+
+.label {
+  font-family: 'Archivo Black', sans-serif;
+  font-size: 14px;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+  display: block;
+}
+
+.helper { font-family: 'Work Sans', sans-serif; font-size: 12px; margin-top: 4px; color: #555; }
+.helper.error { color: #FF0000; }
+
+/* ── Cards ── */
+.card { background: #ffffff; border: 3px solid #000000; padding: 24px; }
+.card-elevated { background: #ffffff; border: 5px solid #000000; padding: 24px; }
+
+/* ── Status chips ── */
+.chip {
+  display: inline-block;
+  padding: 2px 10px;
+  font-family: 'Work Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  border: 2px solid #000;
+  color: #000;
+}
+.chip-success { border-color: #008000; color: #008000; }
+.chip-warning { border-color: #FFA500; color: #FFA500; }
+.chip-error { border-color: #FF0000; color: #FF0000; }
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: #f0f0f0; }
+::-webkit-scrollbar-thumb { background: #000; }

@@ -1,0 +1,36 @@
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+*.env
+!.env.example
+
+# ── Node ──────────────────────────────────────────────────────────────────────
+node_modules/
+frontend/dist/
+frontend/.cache/
+*.tsbuildinfo
+
+# ── Storage (never commit uploaded files) ─────────────────────────────────────
+storage/
+
+# ── Database ──────────────────────────────────────────────────────────────────
+*.db
+*.sqlite
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+.DS_Store
+*.log
+.idea/
+.vscode/
+*.swp
+*.bak
+Thumbs.db
