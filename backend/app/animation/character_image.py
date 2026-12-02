@@ -131,6 +131,34 @@ def _sample_color(image: Image.Image, x: float, y: float, fallback: Tuple[int, i
     return tuple(int(median([c[i] for c in colors])) for i in range(3))
 
 
+def _sample_ink(
+    image: Image.Image,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    fallback: Tuple[int, int, int] = (32, 32, 32),
+) -> Tuple[int, int, int]:
+    """Find the dark stroke colour around a facial feature."""
+    px = image.load()
+    w, h = image.size
+    rx = int(max(width * 1.2, 24))
+    ry = int(max(height * 1.5, 20))
+    candidates = []
+    for dy in range(-ry, ry + 1):
+        for dx in range(-rx, rx + 1):
+            nx, ny = int(x + dx), int(y + dy)
+            if 0 <= nx < w and 0 <= ny < h:
+                r, g, b, a = px[nx, ny]
+                if a > 120 and max(r, g, b) < 170:
+                    candidates.append((r, g, b))
+    if not candidates:
+        return fallback
+    candidates.sort(key=lambda color: sum(color))
+    darkest = candidates[:max(1, len(candidates) // 2)]
+    return tuple(int(median([c[i] for c in darkest])) for i in range(3))
+
+
 def _antialiased_overlay(size: Tuple[int, int], draw_fn) -> Image.Image:
     """Draw an overlay at 4x resolution and downsample for smooth edges."""
     scale = 4
@@ -162,7 +190,8 @@ class PreparedCharacter:
         cutout = original.getchannel("A").getextrema()[0] < 250
         self.base = _fit_to_panel(original, size, cutout)
 
-        alpha_bbox = self.base.getchannel("A").getbbox()
+        alpha = self.base.getchannel("A")
+        alpha_bbox = alpha.getbbox()
         w, h = self.size
         self.face_box = alpha_bbox or (int(w * 0.15), int(h * 0.05), int(w * 0.85), int(h * 0.95))
         bx0, by0, bx1, by1 = self.face_box
@@ -174,12 +203,28 @@ class PreparedCharacter:
             max(12.0, fw * cfg["mouth_width"]),
             max(6.0, fh * cfg["mouth_height"]),
         )
-        self.eye_y = self.mouth[1] - fh * 0.14
-        self.eye_dx = fw * 0.14
-        self.eye_size = max(6.0, fw * 0.055)
+        # Full-body line art needs feature offsets relative to the mouth, not
+        # to the whole-body bounding box (which put the eyes above the head).
+        self.eye_y = self.mouth[1] - max(1.7 * self.mouth[3], fh * 0.07)
+        self.eye_dx = max(6.0, self.mouth[2] * 0.55)
+        self.eye_size = max(6.0, fw * 0.05)
+
         fallback_skin = tuple(bytes.fromhex(cfg["skin_tone"].lstrip("#")))
-        self.skin = _sample_color(self.base, self.mouth[0] - self.mouth[2], self.eye_y, fallback_skin)
-        self.lip = tuple(max(0, int(c * 0.55)) for c in self.skin) or (110, 42, 50)
+        visible = [
+            (r, g, b) for r, g, b, a in self.base.getdata()
+            if a > 128 and max(r, g, b) < 245
+        ]
+        dark = sum(1 for r, g, b in visible if max(r, g, b) < 110)
+        self.line_art = bool(visible) and dark / len(visible) > 0.55
+        self.ink = _sample_ink(self.base, self.mouth[0], self.mouth[1], self.mouth[2], self.mouth[3])
+        if self.line_art:
+            # Sparse black strokes on a cut-out background: use the drawn ink
+            # colour for the mouth and erase the eye during a blink.
+            self.skin = fallback_skin
+            self.lip = self.ink
+        else:
+            self.skin = _sample_color(self.base, self.mouth[0] - self.mouth[2], self.eye_y, fallback_skin)
+            self.lip = tuple(max(0, int(c * 0.55)) for c in self.skin) or (110, 42, 50)
 
     def transform(self, t: float, camera: Camera, motion_scale: float, seed: float):
         """Return the transformed sprite and a forward point mapper."""
@@ -230,7 +275,10 @@ class PreparedCharacter:
             _, _, fw, _ = self.mouth
             for ex in (self.mouth[0] - self.eye_dx, self.mouth[0] + self.eye_dx):
                 px, py = map_point(ex, self.eye_y)
-                sprite = self._blink_eye(sprite, px, py, self.eye_size * zoom_of(camera), blink)
+                sprite = self._blink_eye(
+                    sprite, px, py, self.eye_size * zoom_of(camera), blink,
+                    erase=self.line_art, ink=self.ink,
+                )
         return sprite
 
     def _warp_and_draw_mouth(
@@ -287,10 +335,31 @@ class PreparedCharacter:
         sprite.alpha_composite(overlay, (left, top))
         return sprite
 
-    def _blink_eye(self, sprite: Image.Image, x: float, y: float, size: float, blink: float) -> Image.Image:
+    def _blink_eye(
+        self,
+        sprite: Image.Image,
+        x: float,
+        y: float,
+        size: float,
+        blink: float,
+        erase: bool = False,
+        ink: Optional[Tuple[int, int, int]] = None,
+    ) -> Image.Image:
         region = int(max(18, size * 3))
         left, top = int(x - region / 2), int(y - region / 2)
-        alpha = int(190 * min(1.0, blink))
+        closed = min(1.0, blink)
+
+        if erase:
+            # Transparent line-art interior: remove the drawn eye instead of
+            # covering it with a skin-coloured patch, then redraw the lid line.
+            half_w, half_h = size / 1.3, (size / 2) * (1 - 0.75 * closed)
+            box = [x - half_w, y - half_h, x + half_w, y + half_h]
+            draw = ImageDraw.Draw(sprite)
+            draw.ellipse(box, fill=(0, 0, 0, 0))
+            draw.arc(box, start=10, end=170, fill=(ink or (52, 36, 32)) + (255,), width=2)
+            return sprite
+
+        alpha = int(190 * closed)
         skin = self.skin + (alpha,)
 
         def draw(overlay_draw, scale):

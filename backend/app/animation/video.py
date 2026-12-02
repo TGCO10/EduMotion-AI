@@ -631,9 +631,8 @@ class AnimatedVideoRenderer:
             y = 372 + int(math.sin(2 * math.pi * 0.21 * t + support_idx) * 7 * self.motion)
             composite_character(frame, sprite, (x, y), shadow=False)
 
-        # Light sweep across the board, tied to absolute time (never resets).
-        sweep = int(BOARD_X + ((t * 70) % (BOARD_W + 240)) - 120)
-        draw.line([sweep, 0, sweep - 60, FRAME_H], fill=_with_alpha(self.accent, 16), width=3)
+        # No full-frame accent sweep here: the frame is RGB, so an RGBA fill
+        # with a low alpha would be drawn as a solid diagonal stripe.
         return frame
 
     def render_video(self, audio_path: str, output_path: str, duration: float) -> None:

@@ -5,6 +5,7 @@ import json
 import pytest
 from PIL import Image, ImageDraw
 
+from app.animation.character_image import PreparedCharacter
 from app.animation.video import AnimatedVideoRenderer
 
 
@@ -73,6 +74,41 @@ def test_image_presenter_is_dynamic_and_camera_is_continuous(tmp_path):
     assert abs(before.shift_x - after.shift_x) < 0.02
 
     assert renderer._mouth_state(0.1) != renderer._mouth_state(0.7)
+
+
+def test_line_art_character_uses_drawn_ink_for_the_mouth(tmp_path):
+    image = Image.new("RGB", (300, 300), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse([110, 30, 190, 110], outline=(20, 20, 20), width=2)
+    draw.line([150, 110, 150, 240], fill=(20, 20, 20), width=2)
+    path = tmp_path / "line_art.png"
+    image.save(path)
+
+    character = PreparedCharacter(
+        str(path), (430, 720),
+        {"remove_background": True, "mouth_x": 0.5, "mouth_y": 0.5},
+    )
+
+    assert character.line_art is True
+    assert max(character.lip) < 80
+
+
+def test_renderer_does_not_draw_a_diagonal_accent_sweep():
+    renderer = AnimatedVideoRenderer(
+        scenes=[{
+            "scene_id": "plain", "start_time": 0.0, "end_time": 20.0,
+            "title": "Plain board", "visual_elements": [],
+        }],
+        lipsync_cues=[],
+        avatar_config={
+            "background_theme": "neutral", "accent_color": "#FF0000",
+            "presenter_mode": "drawn",
+        },
+    )
+
+    frame = renderer.render_frame(3.0)
+    middle_board_row = [frame.getpixel((x, 300)) for x in range(430, 1280)]
+    assert (255, 0, 0) not in middle_board_row
 
 
 def test_ai_timeline_prompt_rejects_fixed_five_beats(monkeypatch):
