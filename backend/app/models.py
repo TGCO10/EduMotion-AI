@@ -55,6 +55,8 @@ class Project(Base):
     avatar_config = Column(JSON, nullable=True)
     # Knowledge-base behaviour (web research toggle, source limits).
     knowledge_config = Column(JSON, nullable=True)
+    # Latest per-scene visual manifest (provider, fallback, cache) for the UI.
+    render_manifest = Column(JSON, nullable=True)
     status = Column(
         SAEnum(ProcessingStatus, name="processingstatus", native_enum=False),
         default=ProcessingStatus.PENDING,
@@ -124,6 +126,7 @@ class Storyboard(Base):
     main_topic = Column(String(500), nullable=True)
     scenes = Column(JSON, nullable=True)  # validated scene array
     research_sources = Column(JSON, nullable=True)  # cited document/web sources
+    visual_style = Column(JSON, nullable=True)  # lecture-level visual style profile
     raw_ai_response = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

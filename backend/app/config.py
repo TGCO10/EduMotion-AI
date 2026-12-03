@@ -71,6 +71,48 @@ class Settings:
     LTX_VIDEO_STEPS: int = int(os.getenv("LTX_VIDEO_STEPS", "28"))
     LTX_VIDEO_TIMEOUT: int = int(os.getenv("LTX_VIDEO_TIMEOUT", "900"))
     LTX_VIDEO_RETRIES: int = int(os.getenv("LTX_VIDEO_RETRIES", "2"))
+    # A T4 must process one diffusion request at a time. The Celery GPU queue and
+    # the worker both serialise; this setting documents the intended concurrency.
+    LTX_GPU_CONCURRENCY: int = int(os.getenv("LTX_GPU_CONCURRENCY", "1"))
+
+    # ── Hybrid visual pipeline ───────────────────────────────────────────────
+    # hybrid: visual director + provider registry + provider-independent compositor.
+    # legacy: the old continuous presenter renderer (kept for compatibility).
+    VISUAL_PIPELINE_MODE: str = os.getenv("VISUAL_PIPELINE_MODE", "hybrid").strip().lower()
+    DEFAULT_PRESENTER_ENABLED: bool = (
+        os.getenv("DEFAULT_PRESENTER_ENABLED", "false").lower() == "true"
+    )
+    # Comma-separated preference order. Unavailable providers are skipped.
+    VISUAL_PROVIDER_ORDER: str = os.getenv(
+        "VISUAL_PROVIDER_ORDER", "ltx,comfyui,motion_graphics"
+    )
+    VISUAL_ASSET_CACHE_ENABLED: bool = (
+        os.getenv("VISUAL_ASSET_CACHE_ENABLED", "true").lower() == "true"
+    )
+    VISUAL_CACHE_VERSION: str = os.getenv("VISUAL_CACHE_VERSION", "1")
+    VISUAL_TRANSITION_SECONDS: float = float(
+        os.getenv("VISUAL_TRANSITION_SECONDS", "0.38")
+    )
+
+    # ── Optional ComfyUI image generation ────────────────────────────────────
+    COMFYUI_API_URL: str = os.getenv("COMFYUI_API_URL", "").strip().rstrip("/")
+    COMFYUI_API_TOKEN: str = os.getenv("COMFYUI_API_TOKEN", "")
+    COMFYUI_WORKFLOW_PATH: str = os.getenv("COMFYUI_WORKFLOW_PATH", "").strip()
+    COMFYUI_TIMEOUT: int = int(os.getenv("COMFYUI_TIMEOUT", "240"))
+
+    # ── Optional Manim (motion graphics) ─────────────────────────────────────
+    MANIM_ENABLED: bool = os.getenv("MANIM_ENABLED", "false").lower() == "true"
+    MANIM_QUALITY: str = os.getenv("MANIM_QUALITY", "medium")
+
+    # ── Final output ─────────────────────────────────────────────────────────
+    VIDEO_WIDTH: int = int(os.getenv("VIDEO_WIDTH", "1280"))
+    VIDEO_HEIGHT: int = int(os.getenv("VIDEO_HEIGHT", "720"))
+    VIDEO_FPS: int = int(os.getenv("VIDEO_FPS", "24"))
+
+    @property
+    def visual_provider_order(self) -> list:
+        order = [item.strip() for item in self.VISUAL_PROVIDER_ORDER.split(",") if item.strip()]
+        return order or ["ltx", "comfyui", "motion_graphics"]
 
 
 settings = Settings()

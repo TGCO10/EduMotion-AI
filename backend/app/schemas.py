@@ -86,6 +86,7 @@ class ProjectOut(BaseModel):
     description: Optional[str]
     avatar_config: Optional[AvatarConfig] = None
     knowledge_config: Optional[KnowledgeConfig] = None
+    render_manifest: Optional[dict] = None
     status: str
     audio_filename: Optional[str]
     audio_duration_seconds: Optional[float]
@@ -168,6 +169,12 @@ class ScenePresenter(BaseModel):
     energy: str = "normal"          # calm / normal / energetic
 
 
+class SceneCamera(BaseModel):
+    shot_type: str = "medium"       # wide / medium / close_up / macro / aerial / top_down
+    movement: str = "static"        # slow_push_in / pull_out / pan_left / pan_right / tilt / orbit / tracking / static
+    angle: str = "eye_level"        # eye_level / low_angle / high_angle / top_down
+
+
 class Scene(BaseModel):
     """A timing beat on one continuous editorial timeline (legacy field name kept)."""
     scene_id: str
@@ -185,6 +192,12 @@ class Scene(BaseModel):
     visual_prompt: str = ""         # text-free prompt for LTX-Video
     slide_overlay_text: str = ""    # crisp Pillow/FFmpeg text layer (formulas allowed)
     sources: List[str] = []         # citation labels used by this beat
+    # ── Hybrid visual director contract (backwards-compatible defaults) ─────
+    visual_type: str = ""           # cinematic_video / animated_image / motion_graphic / ...
+    camera: SceneCamera = Field(default_factory=SceneCamera)
+    animation_prompt: str = ""      # how the still/video should move
+    reference_image_prompt: str = ""  # consistency image prompt when an image provider is used
+    render_config: dict = Field(default_factory=dict)
 
 
 class SourceRef(BaseModel):
@@ -202,11 +215,21 @@ class StoryboardOut(BaseModel):
     main_topic: Optional[str]
     scenes: Optional[List[Scene]]
     research_sources: Optional[List[SourceRef]] = None
+    visual_style: Optional[dict] = None
     created_at: datetime
     updated_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class SceneUpdate(BaseModel):
+    """Safe, user-editable visual fields. Transcript timing is preserved."""
+    visual_prompt: Optional[str] = Field(None, max_length=900)
+    visual_type: Optional[str] = Field(None, max_length=40)
+    slide_overlay_text: Optional[str] = Field(None, max_length=500)
+    scene_transition: Optional[str] = Field(None, max_length=20)
+    animation_prompt: Optional[str] = Field(None, max_length=500)
 
 
 # ── Render ─────────────────────────────────────────────────────────────────────
@@ -225,6 +248,22 @@ class RenderJobOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ── Visual providers ─────────────────────────────────────────────────────────
+
+class ProviderHealthOut(BaseModel):
+    name: str
+    ready: bool
+    configured: bool
+    detail: str = ""
+    capabilities: List[str] = []
+
+
+class VisualProvidersOut(BaseModel):
+    pipeline_mode: str
+    order: List[str]
+    providers: List[ProviderHealthOut] = []
 
 
 # ── Knowledge base ────────────────────────────────────────────────────────────

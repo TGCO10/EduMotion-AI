@@ -39,6 +39,12 @@ class ScenePresenter(BaseModel):
     energy: str = "normal"
 
 
+class SceneCamera(BaseModel):
+    shot_type: str = "medium"
+    movement: str = "static"
+    angle: str = "eye_level"
+
+
 class Scene(BaseModel):
     """A continuous-timeline beat (legacy name preserved for stored data)."""
     scene_id: str
@@ -58,6 +64,12 @@ class Scene(BaseModel):
     visual_prompt: str = ""
     slide_overlay_text: str = ""
     sources: List[str] = Field(default_factory=list)
+    # ── Visual director fields (optional; normalised with safe defaults) ────
+    visual_type: str = ""
+    camera: SceneCamera = Field(default_factory=SceneCamera)
+    animation_prompt: str = ""
+    reference_image_prompt: str = ""
+    render_config: Dict[str, Any] = Field(default_factory=dict)
 
 
 class SourceRef(BaseModel):
@@ -101,6 +113,35 @@ PRESENTER / CAMERA:
 - presenter.energy: calm | normal | energetic
 - motion_intent describes one continuous physical action, e.g. "lean toward the
   board while the second term appears". Never describe a loop.
+
+VISUAL DIRECTION (HYBRID DOCUMENTARY):
+- Default to a presenter-free, cinematic educational film. The presenter fields
+  exist for the optional legacy renderer and are ignored by the primary pipeline.
+- Choose ONE visual_type per beat:
+  cinematic_video (selective, high-value moving shot), animated_image (a still
+  with deliberate camera movement), motion_graphic (kinetic typography/shapes),
+  diagram (process, hierarchy, cause/effect), chart (data), timeline (history or
+  steps), map (geographic/spatial), existing_broll (only if an owned clip fits),
+  minimal_title (restrained section card).
+- Use cinematic_video for at most 1-3 beats in a normal lecture. Prefer diagram,
+  chart, timeline or motion_graphic when the beat teaches a structure, process,
+  number or relationship. Never request a video for a simple list.
+- CAMERA: choose shot_type (wide | medium | close_up | macro | aerial | top_down),
+  movement (slow_push_in | pull_out | pan_left | pan_right | tilt | orbit |
+  tracking | static) and angle (eye_level | low_angle | high_angle | top_down).
+  Vary adjacent shots; keep the same lecture-level palette and lighting.
+- animation_prompt describes how a still image or diagram should move, for
+  example "slow push toward the second tier while its connector draws".
+- reference_image_prompt describes a clean, reusable still image for visual
+  consistency. It must contain no text.
+- scene_transition: cut | dissolve | match_cut | wipe | fade. Use dissolve for
+  idea shifts and cut for fast comparisons; never randomise transitions.
+- visual_prompt must describe ONE coherent shot with lighting, composition,
+  subjects and motion. No words, numbers, formulas, captions, logos or UI.
+- Do not fabricate evidence, dates, labels, charts or numbers. Prefer content
+  that is explicitly stated in the transcript or knowledge context.
+- Keep a consistent visual language across beats: same palette, lighting,
+  recurring objects and camera grammar.
 
 BOARD CONTENT:
 The board must TEACH, not decorate. Use real terms, numbers, equations, steps
@@ -165,6 +206,10 @@ Return ONLY valid JSON in this exact schema:
       "title": "Short chapter title",
       "explanation": "One or two teaching sentences.",
       "motion_intent": "Continuous action description",
+      "visual_type": "animated_image",
+      "camera": {"shot_type": "medium", "movement": "slow_push_in", "angle": "eye_level"},
+      "animation_prompt": "Slow push toward the leaf while light particles drift downward",
+      "reference_image_prompt": "A clean still of a leaf and sunlight, no text",
       "visual_prompt": "Teacher gestures beside a simple glowing plant; sunlight particles flow into the leaves; doodle whiteboard, gentle push-in, no text",
       "slide_overlay_text": "Photosynthesis\\n6CO2 + 6H2O -> C6H12O6 + 6O2\\nLight energy becomes chemical energy",
       "presenter": {
@@ -216,6 +261,17 @@ STORYBOARD_SCHEMA: Dict[str, Any] = {
                     "title": {"type": "string"},
                     "explanation": {"type": "string"},
                     "motion_intent": {"type": "string"},
+                    "visual_type": {"type": "string"},
+                    "camera": {
+                        "type": "object",
+                        "properties": {
+                            "shot_type": {"type": "string"},
+                            "movement": {"type": "string"},
+                            "angle": {"type": "string"},
+                        },
+                    },
+                    "animation_prompt": {"type": "string"},
+                    "reference_image_prompt": {"type": "string"},
                     "visual_prompt": {"type": "string"},
                     "slide_overlay_text": {"type": "string"},
                     "presenter": {
@@ -374,6 +430,16 @@ def _normalise_storyboard(data: StoryboardData, duration: float) -> StoryboardDa
         scene.visual_prompt = scene.visual_prompt.strip()[:900] or _fallback_visual_prompt(scene)
         overlay = scene.slide_overlay_text.strip().replace("\\n", "\n")[:500]
         scene.slide_overlay_text = overlay or _fallback_slide_overlay_text(scene)
+        scene.visual_type = (scene.visual_type or "").strip().lower()[:40]
+        scene.camera.shot_type = (scene.camera.shot_type or "medium").strip().lower()[:20]
+        scene.camera.movement = (scene.camera.movement or "static").strip().lower()[:30]
+        scene.camera.angle = (scene.camera.angle or "eye_level").strip().lower()[:20]
+        scene.animation_prompt = (
+            scene.animation_prompt or scene.motion_intent or ""
+        ).strip()[:500]
+        scene.reference_image_prompt = scene.reference_image_prompt.strip()[:500]
+        if not isinstance(scene.render_config, dict):
+            scene.render_config = {}
 
     scenes[0].start_time = 0.0
     # Close gaps and force full coverage without overlapping.
@@ -510,6 +576,13 @@ def _offline_storyboard(
             slide_overlay_text=(
                 f"{topic_title if i == 0 else f'Part {i + 1}'}\n{excerpt[:180]}"
             ),
+            visual_type=["animated_image", "diagram", "motion_graphic", "chart"][i % 4],
+            camera=SceneCamera(
+                shot_type=["wide", "medium", "close_up", "top_down"][i % 4],
+                movement=["slow_push_in", "pan_right", "static", "pull_out"][i % 4],
+                angle=["eye_level", "eye_level", "low_angle", "top_down"][i % 4],
+            ),
+            animation_prompt="Slow, deliberate camera movement with progressive reveals.",
         ))
 
     return StoryboardData(
