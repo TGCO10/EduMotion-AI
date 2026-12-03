@@ -9,6 +9,7 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   background_theme: 'classroom',
   motion: 'normal',
   presenter_mode: 'auto',
+  art_style: 'ghibli',
   character_asset_id: '',
   remove_background: true,
   mirror_character: false,
@@ -36,6 +37,13 @@ const MOTIONS = [
   { value: 'calm', label: 'Calm' },
   { value: 'normal', label: 'Natural' },
   { value: 'energetic', label: 'Energetic' },
+]
+
+const ART_STYLES = [
+  { value: 'ghibli', label: 'Ghibli / watercolour' },
+  { value: 'pixel', label: 'Pixel art' },
+  { value: 'anime', label: 'Modern anime' },
+  { value: 'none', label: 'Faithful stylised' },
 ]
 
 const MODES = [
@@ -142,6 +150,7 @@ export default function AvatarEditor({
     <div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '18px' }}>
         <SelectField label="PRESENTER SOURCE" value={config.presenter_mode ?? 'auto'} options={MODES} onChange={(v) => patch({ presenter_mode: v as AvatarConfig['presenter_mode'] })} />
+        <SelectField label="ART DIRECTION" value={config.art_style ?? 'ghibli'} options={ART_STYLES} onChange={(v) => patch({ art_style: v as AvatarConfig['art_style'] })} />
         <SelectField label="BACKGROUND" value={config.background_theme} options={THEMES} onChange={(v) => patch({ background_theme: v as AvatarConfig['background_theme'] })} />
         <SelectField label="MOVEMENT" value={config.motion} options={MOTIONS} onChange={(v) => patch({ motion: v as AvatarConfig['motion'] })} />
         <ColorField label="ACCENT COLOUR" value={config.accent_color} onChange={(v) => patch({ accent_color: v })} />

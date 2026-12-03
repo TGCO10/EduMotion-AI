@@ -53,6 +53,8 @@ class Project(Base):
     description = Column(Text, nullable=True)
     # Saved presenter appearance/motion settings (see app.animation.avatar).
     avatar_config = Column(JSON, nullable=True)
+    # Knowledge-base behaviour (web research toggle, source limits).
+    knowledge_config = Column(JSON, nullable=True)
     status = Column(
         SAEnum(ProcessingStatus, name="processingstatus", native_enum=False),
         default=ProcessingStatus.PENDING,
@@ -80,6 +82,7 @@ class Project(Base):
     storyboard = relationship("Storyboard", back_populates="project", uselist=False, cascade="all, delete-orphan")
     render_jobs = relationship("RenderJob", back_populates="project", cascade="all, delete-orphan")
     assets = relationship("ProjectAsset", back_populates="project", cascade="all, delete-orphan")
+    knowledge_chunks = relationship("KnowledgeChunk", back_populates="project", cascade="all, delete-orphan")
 
 
 class ProjectDocument(Base):
@@ -120,6 +123,7 @@ class Storyboard(Base):
     version = Column(Integer, default=1, nullable=False)
     main_topic = Column(String(500), nullable=True)
     scenes = Column(JSON, nullable=True)  # validated scene array
+    research_sources = Column(JSON, nullable=True)  # cited document/web sources
     raw_ai_response = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -156,3 +160,27 @@ class ProjectAsset(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     project = relationship("Project", back_populates="assets")
+
+
+class KnowledgeChunk(Base):
+    """A citation-ready retrieval unit from a project document or web source."""
+    __tablename__ = "knowledge_chunks"
+
+    id = Column(String(36), primary_key=True, default=new_uuid)
+    project_id = Column(String(36), ForeignKey("projects.id"), nullable=False, index=True)
+    document_id = Column(
+        String(36), ForeignKey("project_documents.id", ondelete="CASCADE"),
+        nullable=True, index=True,
+    )
+    source_type = Column(String(50), default="document", nullable=False, index=True)
+    source_name = Column(String(500), nullable=False)
+    source_url = Column(String(1000), nullable=True)
+    locator = Column(String(120), nullable=True)  # Page 3 / Slide 4 / web result
+    chunk_index = Column(Integer, default=0, nullable=False)
+    content = Column(Text, nullable=False)
+    token_count = Column(Integer, default=0, nullable=False)
+    metadata_ = Column("metadata", JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="knowledge_chunks")
+    document = relationship("ProjectDocument")

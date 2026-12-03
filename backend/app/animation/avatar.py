@@ -14,9 +14,14 @@ from typing import Any, Dict
 
 
 AVATAR_STYLES = ("teacher", "scientist", "mentor", "student")
+ART_STYLES = ("ghibli", "pixel", "anime", "none")
 BACKGROUND_THEMES = ("classroom", "ocean", "sunset", "neutral")
 MOTION_LEVELS = ("calm", "normal", "energetic")
 PRESENTER_MODES = ("auto", "image", "drawn")
+CHARACTER_POSES = (
+    "default", "idle", "explaining", "pointing", "thinking",
+    "writing", "happy", "excited", "concerned",
+)
 
 DEFAULT_AVATAR_CONFIG: Dict[str, Any] = {
     "style": "teacher",
@@ -27,6 +32,7 @@ DEFAULT_AVATAR_CONFIG: Dict[str, Any] = {
     "background_theme": "classroom",
     "motion": "normal",
     "presenter_mode": "auto",
+    "art_style": "ghibli",
     "character_asset_id": "",
     "remove_background": True,
     "mirror_character": False,
@@ -70,6 +76,9 @@ def normalize_avatar_config(config: Any) -> Dict[str, Any]:
     result["motion"] = _choice(source.get("motion"), MOTION_LEVELS, DEFAULT_AVATAR_CONFIG["motion"])
     result["presenter_mode"] = _choice(
         source.get("presenter_mode"), PRESENTER_MODES, DEFAULT_AVATAR_CONFIG["presenter_mode"]
+    )
+    result["art_style"] = _choice(
+        source.get("art_style"), ART_STYLES, DEFAULT_AVATAR_CONFIG["art_style"]
     )
     for key in ("skin_tone", "hair_color", "shirt_color", "accent_color"):
         result[key] = _color(source.get(key), DEFAULT_AVATAR_CONFIG[key])

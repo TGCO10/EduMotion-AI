@@ -54,3 +54,30 @@ def test_animated_frames_have_colour_and_motion():
     assert len(first.getcolors(maxcolors=2_000_000) or []) > 50
     assert first_bytes != second_bytes
     assert renderer._mouth_state(0.2) != renderer._mouth_state(0.9)
+
+
+def test_structured_visuals_tolerate_model_formatted_numbers():
+    renderer = AnimatedVideoRenderer(
+        scenes=[{
+            "scene_id": "structured",
+            "start_time": 0.0,
+            "end_time": 4.0,
+            "presenter": {"expression": "neutral", "gesture": "pointing"},
+            "visual_elements": [
+                {
+                    "type": "chart",
+                    "content": "",
+                    "data": {"labels": ["Before", "After"], "values": ["40%", "1,200"]},
+                },
+                {
+                    "type": "list",
+                    "content": "First step\\nSecond step",
+                },
+            ],
+        }],
+        lipsync_cues=[],
+    )
+
+    frame = renderer.render_frame(1.0)
+    assert frame.size == (1280, 720)
+    assert len(frame.getcolors(maxcolors=2_000_000) or []) > 30

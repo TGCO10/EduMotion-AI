@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import api, { getErrorMessage } from '../lib/api'
-import { CharacterImage } from '../types'
+import { CharacterImage, CharacterPose } from '../types'
+
+const POSES: { value: CharacterPose; label: string }[] = [
+  { value: 'default', label: 'Default' },
+  { value: 'idle', label: 'Idle' },
+  { value: 'explaining', label: 'Explaining' },
+  { value: 'pointing', label: 'Pointing' },
+  { value: 'thinking', label: 'Thinking' },
+  { value: 'writing', label: 'Writing' },
+  { value: 'happy', label: 'Happy' },
+  { value: 'excited', label: 'Excited' },
+  { value: 'concerned', label: 'Concerned' },
+]
 
 export default function CharacterManager({
   projectId,
@@ -16,6 +28,7 @@ export default function CharacterManager({
   const [file, setFile] = useState<File | null>(null)
   const [label, setLabel] = useState('')
   const [role, setRole] = useState<'presenter' | 'supporting' | 'prop'>('presenter')
+  const [pose, setPose] = useState<CharacterPose>('default')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [urls, setUrls] = useState<Record<string, string>>({})
@@ -53,9 +66,11 @@ export default function CharacterManager({
       form.append('file', file)
       form.append('label', label || file.name.replace(/\.[^.]+$/, ''))
       form.append('role', role)
+      form.append('pose', pose)
       const { data } = await api.post(`/files/projects/${projectId}/characters`, form)
       setFile(null)
       setLabel('')
+      setPose('default')
       if (data.is_primary) onSelectPrimary(data.id)
       await onChanged()
     } catch (err) {
@@ -74,6 +89,19 @@ export default function CharacterManager({
       await onChanged()
     } catch (err) {
       setError(getErrorMessage(err, 'Could not select character.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function changePose(character: CharacterImage, nextPose: CharacterPose) {
+    setBusy(true)
+    setError('')
+    try {
+      await api.patch(`/files/projects/${projectId}/characters/${character.id}`, { pose: nextPose })
+      await onChanged()
+    } catch (err) {
+      setError(getErrorMessage(err, 'Could not update pose.'))
     } finally {
       setBusy(false)
     }
@@ -103,9 +131,9 @@ export default function CharacterManager({
   return (
     <div>
       <p style={{ fontFamily: '"Work Sans"', fontSize: '13px', color: '#555', lineHeight: '1.6', marginBottom: '16px' }}>
-        Upload PNG, JPG or WEBP images of your characters. The first image becomes the presenter;
-        additional images can appear as supporting characters. Use <strong>Save &amp; Re-Render</strong>
-        after changing images.
+        Upload PNG, JPG or WEBP images of your characters. Upload one image per pose so the
+        presenter can point, write, think and react as the lesson changes. Use <strong>Save &amp;
+        Re-Render</strong> after changing images.
       </p>
 
       {error && (
@@ -131,6 +159,14 @@ export default function CharacterManager({
             <option value="prop">Prop / cameo</option>
           </select>
         </div>
+        <div style={{ minWidth: '140px' }}>
+          <label className="label">POSE</label>
+          <select className="input" value={pose} onChange={(e) => setPose(e.target.value as CharacterPose)}>
+            {POSES.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </div>
         <button className="btn-primary" style={{ padding: '10px 18px', fontSize: '12px' }} onClick={upload} disabled={busy || !file}>
           {busy ? 'WORKING...' : 'ADD CHARACTER'}
         </button>
@@ -152,9 +188,21 @@ export default function CharacterManager({
                 )}
               </div>
               <div style={{ fontFamily: '"Work Sans"', fontSize: '13px', fontWeight: 600, overflowWrap: 'anywhere' }}>{character.label}</div>
-              <div style={{ fontFamily: '"Space Mono"', fontSize: '11px', color: '#555', marginBottom: '8px' }}>
+              <div style={{ fontFamily: '"Space Mono"', fontSize: '11px', color: '#555', marginBottom: '6px' }}>
                 {character.role} {character.is_primary ? '· MAIN' : ''}
               </div>
+              <select
+                className="input"
+                value={character.pose || 'default'}
+                onChange={(e) => changePose(character, e.target.value as CharacterPose)}
+                disabled={busy}
+                style={{ padding: '5px 6px', fontSize: '11px', marginBottom: '8px' }}
+                title="Pose tag used to pick this sprite during the matching beat"
+              >
+                {POSES.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
               <div style={{ display: 'flex', gap: '6px' }}>
                 {!character.is_primary && (
                   <button className="btn-secondary" style={{ padding: '5px 8px', fontSize: '10px', flex: 1 }} onClick={() => useAsPresenter(character)} disabled={busy}>

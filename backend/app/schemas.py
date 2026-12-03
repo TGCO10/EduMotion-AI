@@ -50,6 +50,7 @@ class AvatarConfig(BaseModel):
     background_theme: Literal["classroom", "ocean", "sunset", "neutral"] = "classroom"
     motion: Literal["calm", "normal", "energetic"] = "normal"
     presenter_mode: Literal["auto", "image", "drawn"] = "auto"
+    art_style: Literal["ghibli", "pixel", "anime", "none"] = "ghibli"
     character_asset_id: str = Field("", max_length=100)
     remove_background: bool = True
     mirror_character: bool = False
@@ -59,16 +60,24 @@ class AvatarConfig(BaseModel):
     mouth_height: float = Field(0.09, ge=0.02, le=0.30)
 
 
+class KnowledgeConfig(BaseModel):
+    """Project-level knowledge-base and web-research preferences."""
+    web_research_enabled: bool = True
+    max_web_sources: int = Field(6, ge=0, le=12)
+
+
 class ProjectCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=500)
     description: Optional[str] = None
     avatar_config: Optional[AvatarConfig] = None
+    knowledge_config: Optional[KnowledgeConfig] = None
 
 
 class ProjectUpdate(BaseModel):
     title: Optional[str] = Field(None, min_length=1, max_length=500)
     description: Optional[str] = None
     avatar_config: Optional[AvatarConfig] = None
+    knowledge_config: Optional[KnowledgeConfig] = None
 
 
 class ProjectOut(BaseModel):
@@ -76,6 +85,7 @@ class ProjectOut(BaseModel):
     title: str
     description: Optional[str]
     avatar_config: Optional[AvatarConfig] = None
+    knowledge_config: Optional[KnowledgeConfig] = None
     status: str
     audio_filename: Optional[str]
     audio_duration_seconds: Optional[float]
@@ -99,6 +109,7 @@ class CharacterImageOut(BaseModel):
     filename: str
     label: str
     role: str
+    pose: str = "default"
     width: Optional[int] = None
     height: Optional[int] = None
     is_primary: bool = False
@@ -111,6 +122,7 @@ class CharacterImageOut(BaseModel):
 class CharacterImageUpdate(BaseModel):
     label: Optional[str] = Field(None, max_length=200)
     role: Optional[Literal["presenter", "supporting", "prop"]] = None
+    pose: Optional[str] = Field(None, max_length=40)
     is_primary: Optional[bool] = None
 
 
@@ -139,11 +151,13 @@ class TranscriptOut(BaseModel):
 # ── Storyboard ─────────────────────────────────────────────────────────────────
 
 class VisualElement(BaseModel):
-    type: str                       # title / label / diagram / equation / list / chart / character
+    type: str                       # title / flowchart / timeline / chart / equation / ...
     content: str
     position: Optional[str] = None  # top / center / bottom / left / right
     detail: str = ""                # supporting explanation shown under the element
     reveal_at: float = Field(0.0, ge=0.0, le=1.0)  # fraction of the beat when it appears
+    data: dict = Field(default_factory=dict)       # structured chart/timeline/flow data
+    source: str = ""                # citation label, e.g. K2 or W1
 
 
 class ScenePresenter(BaseModel):
@@ -168,6 +182,17 @@ class Scene(BaseModel):
     title: str = ""                 # chapter title shown on the board
     explanation: str = ""           # one or two sentences that explain the beat
     motion_intent: str = ""         # e.g. "lean in while the equation builds"
+    visual_prompt: str = ""         # text-free prompt for LTX-Video
+    slide_overlay_text: str = ""    # crisp Pillow/FFmpeg text layer (formulas allowed)
+    sources: List[str] = []         # citation labels used by this beat
+
+
+class SourceRef(BaseModel):
+    label: str
+    title: str = ""
+    url: str = ""
+    kind: str = "document"          # document / web
+    locator: str = ""
 
 
 class StoryboardOut(BaseModel):
@@ -176,6 +201,7 @@ class StoryboardOut(BaseModel):
     version: int
     main_topic: Optional[str]
     scenes: Optional[List[Scene]]
+    research_sources: Optional[List[SourceRef]] = None
     created_at: datetime
     updated_at: datetime
 
@@ -199,3 +225,95 @@ class RenderJobOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ── Knowledge base ────────────────────────────────────────────────────────────
+
+class KnowledgeDocumentOut(BaseModel):
+    id: str
+    filename: str
+    file_type: str
+    file_size_bytes: Optional[int] = None
+    has_text: bool = False
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class KnowledgeSourceOut(BaseModel):
+    id: str
+    source_type: str
+    source_name: str
+    source_url: Optional[str] = None
+    locator: Optional[str] = None
+    chunk_index: int = 0
+    preview: str = ""
+    created_at: datetime
+
+
+class KnowledgeStatusOut(BaseModel):
+    project_id: str
+    document_count: int
+    chunk_count: int
+    web_source_count: int
+    web_research_enabled: bool
+    max_web_sources: int
+    documents: List[KnowledgeDocumentOut] = []
+    sources: List[KnowledgeSourceOut] = []
+
+
+class ResearchRequest(BaseModel):
+    topic: Optional[str] = Field(None, max_length=500)
+    max_sources: Optional[int] = Field(None, ge=1, le=12)
+
+
+class ResearchOut(BaseModel):
+    summary: str = ""
+    sources: List[SourceRef] = []
+
+
+# ── Flow import ───────────────────────────────────────────────────────────────
+
+class BrollClipOut(BaseModel):
+    id: str
+    project_id: str
+    filename: str
+    label: str
+    purpose: str = "concept"       # intro / transition / concept
+    start_time: float = 0.0
+    duration: float = 4.0
+    width: Optional[int] = None
+    height: Optional[int] = None
+    created_at: datetime
+
+
+class BrollClipUpdate(BaseModel):
+    label: Optional[str] = Field(None, max_length=200)
+    purpose: Optional[Literal["intro", "transition", "concept"]] = None
+    start_time: Optional[float] = Field(None, ge=0.0, le=3600.0)
+    duration: Optional[float] = Field(None, ge=0.5, le=30.0)
+
+
+class FlowCharacterPrompt(BaseModel):
+    pose: str
+    title: str
+    prompt: str
+    negative_prompt: str = ""
+
+
+class FlowBrollShot(BaseModel):
+    shot_id: str
+    start_time: float
+    duration: float
+    title: str
+    prompt: str
+    reason: str = ""
+
+
+class FlowPromptsOut(BaseModel):
+    project_id: str
+    art_style: str
+    character_prompts: List[FlowCharacterPrompt] = []
+    broll_shots: List[FlowBrollShot] = []
+    instructions: List[str] = []

@@ -7,6 +7,11 @@ export interface User {
   created_at: string
 }
 
+export type ArtStyle = 'ghibli' | 'pixel' | 'anime' | 'none'
+export type CharacterPose =
+  | 'default' | 'idle' | 'explaining' | 'pointing' | 'thinking'
+  | 'writing' | 'happy' | 'excited' | 'concerned'
+
 export interface AvatarConfig {
   style: 'teacher' | 'scientist' | 'mentor' | 'student'
   skin_tone: string
@@ -16,6 +21,7 @@ export interface AvatarConfig {
   background_theme: 'classroom' | 'ocean' | 'sunset' | 'neutral'
   motion: 'calm' | 'normal' | 'energetic'
   presenter_mode?: 'auto' | 'image' | 'drawn'
+  art_style?: ArtStyle
   character_asset_id?: string
   remove_background?: boolean
   mirror_character?: boolean
@@ -25,12 +31,18 @@ export interface AvatarConfig {
   mouth_height?: number
 }
 
+export interface KnowledgeConfig {
+  web_research_enabled: boolean
+  max_web_sources: number
+}
+
 export interface CharacterImage {
   id: string
   project_id: string
   filename: string
   label: string
   role: 'presenter' | 'supporting' | 'prop'
+  pose: CharacterPose
   width?: number | null
   height?: number | null
   is_primary: boolean
@@ -42,6 +54,7 @@ export interface Project {
   title: string
   description?: string
   avatar_config?: AvatarConfig
+  knowledge_config?: KnowledgeConfig
   status: string
   audio_filename?: string
   audio_duration_seconds?: number
@@ -77,6 +90,16 @@ export interface VisualElement {
   position?: string
   detail?: string
   reveal_at?: number
+  data?: Record<string, any>
+  source?: string
+}
+
+export interface SourceRef {
+  label: string
+  title: string
+  url: string
+  kind: 'document' | 'web' | string
+  locator: string
 }
 
 export interface ScenePresenter {
@@ -100,6 +123,9 @@ export interface Scene {
   title?: string
   explanation?: string
   motion_intent?: string
+  visual_prompt?: string
+  slide_overlay_text?: string
+  sources?: string[]
 }
 
 export interface Storyboard {
@@ -108,6 +134,7 @@ export interface Storyboard {
   version: number
   main_topic?: string
   scenes?: Scene[]
+  research_sources?: SourceRef[]
   created_at: string
   updated_at: string
 }
@@ -123,4 +150,72 @@ export interface RenderJob {
   started_at?: string
   completed_at?: string
   created_at: string
+}
+
+export interface KnowledgeDocument {
+  id: string
+  filename: string
+  file_type: string
+  file_size_bytes?: number | null
+  has_text: boolean
+  created_at: string
+}
+
+export interface KnowledgeSource {
+  id: string
+  source_type: 'document' | 'web' | string
+  source_name: string
+  source_url?: string | null
+  locator?: string | null
+  chunk_index: number
+  preview: string
+  created_at: string
+}
+
+export interface KnowledgeStatus {
+  project_id: string
+  document_count: number
+  chunk_count: number
+  web_source_count: number
+  web_research_enabled: boolean
+  max_web_sources: number
+  documents: KnowledgeDocument[]
+  sources: KnowledgeSource[]
+}
+
+export interface BrollClip {
+  id: string
+  project_id: string
+  filename: string
+  label: string
+  purpose: 'intro' | 'transition' | 'concept' | string
+  start_time: number
+  duration: number
+  width?: number | null
+  height?: number | null
+  created_at: string
+}
+
+export interface FlowCharacterPrompt {
+  pose: CharacterPose | string
+  title: string
+  prompt: string
+  negative_prompt: string
+}
+
+export interface FlowBrollShot {
+  shot_id: string
+  start_time: number
+  duration: number
+  title: string
+  prompt: string
+  reason: string
+}
+
+export interface FlowPrompts {
+  project_id: string
+  art_style: ArtStyle | string
+  character_prompts: FlowCharacterPrompt[]
+  broll_shots: FlowBrollShot[]
+  instructions: string[]
 }

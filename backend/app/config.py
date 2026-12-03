@@ -56,5 +56,21 @@ class Settings:
     # Storage
     STORAGE_DIR: str = os.getenv("STORAGE_DIR", "storage")
 
+    # ── LTX-Video (self-hosted Colab worker) ─────────────────────────────────
+    # Public tunnel URL for colab_worker/ltx_server.py, e.g.
+    # https://xxxx-xx-xx-xx-xx.ngrok-free.app
+    LTX_VIDEO_API_URL: str = os.getenv("LTX_VIDEO_API_URL", "").strip().rstrip("/")
+    # Optional shared secret sent as X-API-Key and checked by the worker.
+    LTX_VIDEO_API_TOKEN: str = os.getenv("LTX_VIDEO_API_TOKEN", "")
+    # When true, render deterministic Pillow/FFmpeg PPT-style slides locally.
+    USE_MOCK_VIDEO: bool = os.getenv("USE_MOCK_VIDEO", "false").lower() == "true"
+    # Generation defaults tuned for a free Colab T4.
+    LTX_VIDEO_WIDTH: int = int(os.getenv("LTX_VIDEO_WIDTH", "704"))
+    LTX_VIDEO_HEIGHT: int = int(os.getenv("LTX_VIDEO_HEIGHT", "480"))
+    LTX_VIDEO_NUM_FRAMES: int = int(os.getenv("LTX_VIDEO_NUM_FRAMES", "121"))
+    LTX_VIDEO_STEPS: int = int(os.getenv("LTX_VIDEO_STEPS", "28"))
+    LTX_VIDEO_TIMEOUT: int = int(os.getenv("LTX_VIDEO_TIMEOUT", "900"))
+    LTX_VIDEO_RETRIES: int = int(os.getenv("LTX_VIDEO_RETRIES", "2"))
+
 
 settings = Settings()

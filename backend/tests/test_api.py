@@ -145,3 +145,57 @@ def test_auth_and_project_lifecycle(client):
     deleted = client.delete(f"/api/v1/projects/{proj_id}", headers=headers_a)
     assert deleted.status_code == 204
     assert client.get(f"/api/v1/projects/{proj_id}", headers=headers_a).status_code == 404
+
+
+def test_knowledge_and_flow_endpoints(client):
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "knowledge@example.com",
+            "username": "knowledgeuser",
+            "password": "strongpassword123",
+        },
+    )
+    token = client.post(
+        "/api/v1/auth/login",
+        json={"email": "knowledge@example.com", "password": "strongpassword123"},
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    created = client.post(
+        "/api/v1/projects",
+        json={
+            "title": "Neural Networks",
+            "knowledge_config": {"web_research_enabled": False, "max_web_sources": 4},
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    project_id = created.json()["id"]
+    assert created.json()["knowledge_config"] == {
+        "web_research_enabled": False,
+        "max_web_sources": 4,
+    }
+
+    status = client.get(f"/api/v1/projects/{project_id}/knowledge", headers=headers)
+    assert status.status_code == 200
+    assert status.json()["document_count"] == 0
+    assert status.json()["chunk_count"] == 0
+    assert status.json()["web_research_enabled"] is False
+
+    documents = client.get(f"/api/v1/projects/{project_id}/documents", headers=headers)
+    assert documents.status_code == 200
+    assert documents.json() == []
+
+    prompts = client.get(f"/api/v1/projects/{project_id}/flow/prompts", headers=headers)
+    assert prompts.status_code == 200
+    assert len(prompts.json()["character_prompts"]) == 9
+    assert len(prompts.json()["broll_shots"]) == 1
+
+    updated = client.patch(
+        f"/api/v1/projects/{project_id}",
+        json={"knowledge_config": {"web_research_enabled": True, "max_web_sources": 8}},
+        headers=headers,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["knowledge_config"]["max_web_sources"] == 8

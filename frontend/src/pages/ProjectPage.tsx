@@ -1,10 +1,12 @@
 import { Fragment, useEffect, useState, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import api, { getErrorMessage } from '../lib/api'
-import { Project, Transcript, Storyboard, RenderJob, Scene, AvatarConfig, CharacterImage } from '../types'
+import { Project, Transcript, Storyboard, RenderJob, Scene, AvatarConfig, CharacterImage, SourceRef } from '../types'
 import StatusChip from '../components/StatusChip'
 import AvatarEditor, { DEFAULT_AVATAR } from '../components/AvatarEditor'
 import CharacterManager from '../components/CharacterManager'
+import KnowledgeManager from '../components/KnowledgeManager'
+import FlowImport from '../components/FlowImport'
 
 function formatDuration(secs?: number | null) {
   if (!secs) return '—'
@@ -19,8 +21,8 @@ function formatDate(iso?: string | null) {
 }
 
 const PROCESSING_STAGES = [
-  'validating_audio', 'transcribing', 'generating_storyboard', 'lipsync',
-  'animating_presenter', 'animating_board', 'rendering', 'validating_output',
+  'validating_audio', 'transcribing', 'building_knowledge', 'generating_storyboard',
+  'lipsync', 'animating_presenter', 'animating_board', 'rendering', 'validating_output',
 ]
 
 function ProcessingBar({ stage }: { stage?: string | null }) {
@@ -41,7 +43,27 @@ function ProcessingBar({ stage }: { stage?: string | null }) {
   )
 }
 
-function SceneCard({ scene, index }: { scene: Scene; index: number }) {
+function elementSummary(element: Scene['visual_elements'][number]) {
+  if (element.content) return element.content
+  const data = element.data ?? {}
+  if (element.type === 'metric') return [data.value, data.label].filter(Boolean).join(' · ')
+  if (element.type === 'flowchart' && Array.isArray(data.steps)) return data.steps.join(' → ')
+  if (element.type === 'timeline' && Array.isArray(data.events)) {
+    return data.events.map((event: any) => event?.label).filter(Boolean).join(' → ')
+  }
+  if (element.type === 'chart' && Array.isArray(data.labels)) return data.labels.join(', ')
+  return ''
+}
+
+function SceneCard({
+  scene,
+  index,
+  sourceMap,
+}: {
+  scene: Scene
+  index: number
+  sourceMap: Record<string, SourceRef>
+}) {
   const [open, setOpen] = useState(false)
   return (
     <div style={{ border: '3px solid #000', marginBottom: '8px' }}>
@@ -75,16 +97,69 @@ function SceneCard({ scene, index }: { scene: Scene; index: number }) {
               <div style={{ fontFamily: '"Work Sans"', fontSize: '14px' }}>{scene.motion_intent}</div>
             </div>
           )}
+          {scene.visual_prompt && (
+            <div style={{ marginBottom: '12px' }}>
+              <div className="label" style={{ marginBottom: '4px' }}>LTX Visual Prompt (no text)</div>
+              <div style={{ fontFamily: '"Work Sans"', fontSize: '14px', fontStyle: 'italic', borderLeft: '4px solid #000', paddingLeft: '12px', lineHeight: '1.6' }}>
+                {scene.visual_prompt}
+              </div>
+            </div>
+          )}
+          {scene.slide_overlay_text && (
+            <div style={{ marginBottom: '12px' }}>
+              <div className="label" style={{ marginBottom: '4px' }}>Slide Overlay Text</div>
+              <div style={{ fontFamily: '"Space Mono"', fontSize: '13px', whiteSpace: 'pre-wrap', background: '#f7f7f2', border: '2px solid #000', padding: '10px 12px', lineHeight: '1.6' }}>
+                {scene.slide_overlay_text}
+              </div>
+            </div>
+          )}
           {scene.visual_elements.length > 0 && (
-            <div>
+            <div style={{ marginBottom: scene.sources?.length ? '12px' : 0 }}>
               <div className="label" style={{ marginBottom: '8px' }}>Visual Elements</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                {scene.visual_elements.map((el, i) => (
-                  <div key={i} style={{ padding: '6px 12px', border: '2px solid #000', fontFamily: '"Space Mono"', fontSize: '12px' }}>
-                    <span style={{ fontWeight: 700 }}>[{el.type} @ {Math.round((el.reveal_at ?? 0) * 100)}%]</span> {el.content.substring(0, 50)}
-                    {el.detail ? ` — ${el.detail.substring(0, 40)}` : ''}
-                  </div>
-                ))}
+                {scene.visual_elements.map((el, i) => {
+                  const citation = el.source ? sourceMap[el.source] : undefined
+                  return (
+                    <div key={i} style={{ padding: '6px 12px', border: '2px solid #000', fontFamily: '"Space Mono"', fontSize: '12px', maxWidth: '100%' }}>
+                      <span style={{ fontWeight: 700 }}>[{el.type} @ {Math.round((el.reveal_at ?? 0) * 100)}%]</span>{' '}
+                      {elementSummary(el).substring(0, 70)}
+                      {el.detail ? ` — ${el.detail.substring(0, 40)}` : ''}
+                      {el.source && (
+                        <a
+                          href={citation?.url || undefined}
+                          target={citation?.url ? '_blank' : undefined}
+                          rel="noreferrer"
+                          style={{ marginLeft: '6px', fontFamily: '"Space Mono"', fontSize: '10px' }}
+                          title={citation?.title || 'Source'}
+                        >
+                          [{el.source}]
+                        </a>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          {scene.sources && scene.sources.length > 0 && (
+            <div>
+              <div className="label" style={{ marginBottom: '6px' }}>Citations</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {scene.sources.map((label) => {
+                  const source = sourceMap[label]
+                  return (
+                    <a
+                      key={label}
+                      href={source?.url || undefined}
+                      target={source?.url ? '_blank' : undefined}
+                      rel="noreferrer"
+                      style={{ border: '2px solid #000', padding: '3px 8px', fontFamily: '"Space Mono"', fontSize: '10px', color: '#000', textDecoration: 'none' }}
+                      title={source?.title || label}
+                    >
+                      {label} · {source?.title || 'Source'}{source?.locator ? ` · ${source.locator}` : ''}
+                    </a>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -270,6 +345,9 @@ export default function ProjectPage() {
   const isProcessing = ['validating', 'transcribing', 'analysing', 'storyboarding', 'animating', 'rendering'].includes(project.status)
   const canProcess = project.audio_filename && !isProcessing && project.status !== 'completed'
   const isCompleted = project.status === 'completed'
+  const sourceMap: Record<string, SourceRef> = Object.fromEntries(
+    (storyboard?.research_sources ?? []).map((source) => [source.label, source]),
+  )
 
   return (
     <div style={{ minHeight: '100vh', background: '#fff' }}>
@@ -387,13 +465,32 @@ export default function ProjectPage() {
           </div>
         </div>
 
+        {/* Knowledge base */}
+        <div className="card" style={{ marginBottom: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginBottom: '16px' }}>
+            <div>
+              <h4 style={{ textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '6px' }}>Knowledge Base</h4>
+              <p style={{ fontFamily: '"Work Sans"', fontSize: '13px', color: '#555' }}>
+                Ground the lecture in your documents and current web research. Facts are retrieved with
+                citations like <strong>K1</strong> and <strong>W1</strong>, then shown on the board.
+              </p>
+            </div>
+          </div>
+          <KnowledgeManager
+            projectId={id ?? ''}
+            title={project.title}
+            config={project.knowledge_config}
+            onChanged={fetchAll}
+          />
+        </div>
+
         {/* Character images */}
         <div className="card" style={{ marginBottom: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginBottom: '16px' }}>
             <div>
               <h4 style={{ textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '6px' }}>Characters</h4>
               <p style={{ fontFamily: '"Work Sans"', fontSize: '13px', color: '#555' }}>
-                Use your own artwork instead of the built-in drawing.
+                Use your own artwork instead of the built-in drawing. Tag each image with the pose it shows.
               </p>
             </div>
           </div>
@@ -403,6 +500,19 @@ export default function ProjectPage() {
             onChanged={fetchAll}
             onSelectPrimary={selectCharacter}
           />
+        </div>
+
+        {/* Flow import */}
+        <div className="card" style={{ marginBottom: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginBottom: '16px' }}>
+            <div>
+              <h4 style={{ textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '6px' }}>Flow Studio &amp; B-Roll</h4>
+              <p style={{ fontFamily: '"Work Sans"', fontSize: '13px', color: '#555' }}>
+                Generate character poses and capped decorative shots in Google Flow, then import them here.
+              </p>
+            </div>
+          </div>
+          <FlowImport projectId={id ?? ''} onChanged={fetchAll} />
         </div>
 
         {/* Avatar customisation */}
@@ -496,11 +606,11 @@ export default function ProjectPage() {
                 Timeline — {storyboard.main_topic}
               </h4>
               <span style={{ fontFamily: '"Work Sans"', fontSize: '12px', color: '#555' }}>
-                v{storyboard.version} · {storyboard.scenes.length} beats · continuous shot
+                v{storyboard.version} · {storyboard.scenes.length} beats · {storyboard.research_sources?.length ?? 0} cited sources
               </span>
             </div>
             {storyboard.scenes.map((scene, i) => (
-              <SceneCard key={scene.scene_id} scene={scene} index={i} />
+              <SceneCard key={scene.scene_id} scene={scene} index={i} sourceMap={sourceMap} />
             ))}
           </div>
         )}

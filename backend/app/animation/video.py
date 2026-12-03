@@ -13,6 +13,7 @@ import bisect
 import hashlib
 import math
 import os
+import re
 import subprocess
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 from .avatar import normalize_avatar_config
+from .broll import open_broll_clips
 from .character_image import Camera, PreparedCharacter, composite_character
 
 
@@ -113,6 +115,19 @@ def _smooth(value: float) -> float:
     return value * value * (3 - 2 * value)
 
 
+def _number(value: Any, fallback: float = 0.0) -> float:
+    """Parse AI-provided numbers tolerantly (``"70%"``, ``"1,200"``, etc.)."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    match = re.search(r"-?\d+(?:\.\d+)?", str(value or ""))
+    if not match:
+        return fallback
+    try:
+        return float(match.group(0))
+    except ValueError:
+        return fallback
+
+
 def _shade(color: Tuple[int, int, int], factor: float) -> Tuple[int, int, int]:
     return tuple(max(0, min(255, int(c * factor))) for c in color)
 
@@ -124,6 +139,12 @@ def _with_alpha(color: Tuple[int, int, int], alpha: int) -> Tuple[int, int, int,
 def _hex_to_rgb(value: str) -> Tuple[int, int, int]:
     value = value.lstrip("#")
     return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+
+
+def _content_lines(text: str, limit: int = 5) -> List[str]:
+    """Split list content on real or escaped newlines from model output."""
+    normalized = str(text or "").replace("\\n", "\n")
+    return [line.strip() for line in normalized.splitlines() if line.strip()][:limit]
 
 
 def _wrap(text: str, width: int) -> List[str]:
@@ -151,6 +172,7 @@ class AnimatedVideoRenderer:
         lipsync_cues: List[Dict[str, Any]],
         avatar_config: Any = None,
         character_images: Optional[List[Dict[str, Any]]] = None,
+        broll_clips: Optional[List[Dict[str, Any]]] = None,
     ):
         self.scenes = self._normalise_scenes(scenes)
         self.config = normalize_avatar_config(avatar_config)
@@ -184,7 +206,10 @@ class AnimatedVideoRenderer:
         ]
         self.camera_keys = [self._camera_key(scene) for scene in self.scenes]
 
-        self.main_character, self.supporting_characters = self._prepare_characters(character_images or [])
+        self.main_character, self.supporting_characters, self.pose_characters = (
+            self._prepare_characters(character_images or [])
+        )
+        self.broll_clips = open_broll_clips(broll_clips or [], FRAME_W, FRAME_H, FPS)
 
     @staticmethod
     def _normalise_scenes(scenes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -205,10 +230,10 @@ class AnimatedVideoRenderer:
 
     def _prepare_characters(
         self, images: List[Dict[str, Any]]
-    ) -> Tuple[Optional[PreparedCharacter], List[PreparedCharacter]]:
+    ) -> Tuple[Optional[PreparedCharacter], List[PreparedCharacter], Dict[str, PreparedCharacter]]:
         mode = self.config["presenter_mode"]
         if mode == "drawn" or not images:
-            return None, []
+            return None, [], {}
 
         chosen_id = self.config.get("character_asset_id") or ""
         primary = next((i for i in images if i.get("id") == chosen_id), None)
@@ -216,20 +241,46 @@ class AnimatedVideoRenderer:
         primary = primary or next((i for i in images if i.get("role") == "presenter"), None)
         primary = primary or images[0]
 
-        try:
-            main = PreparedCharacter(
-                str(primary.get("path", "")),
-                (PRESENTER_W, FRAME_H),
-                self.config,
-                remove_background=self.config["remove_background"],
-                mirror=self.config["mirror_character"],
-            )
-        except (OSError, ValueError):
-            main = None
+        pose_characters: Dict[str, PreparedCharacter] = {}
+        for item in images:
+            if not item.get("path"):
+                continue
+            if str(item.get("role") or "presenter") != "presenter":
+                continue
+            pose = str(item.get("pose") or "default").strip().lower() or "default"
+            if pose in pose_characters or len(pose_characters) >= 10:
+                continue
+            try:
+                pose_characters[pose] = PreparedCharacter(
+                    str(item["path"]),
+                    (PRESENTER_W, FRAME_H),
+                    self.config,
+                    remove_background=self.config["remove_background"],
+                    mirror=self.config["mirror_character"],
+                )
+            except (OSError, ValueError):
+                continue
+
+        main = pose_characters.get("default")
+        if main is None and primary.get("path"):
+            try:
+                main = PreparedCharacter(
+                    str(primary.get("path", "")),
+                    (PRESENTER_W, FRAME_H),
+                    self.config,
+                    remove_background=self.config["remove_background"],
+                    mirror=self.config["mirror_character"],
+                )
+            except (OSError, ValueError):
+                main = None
+        if main is None and pose_characters:
+            main = next(iter(pose_characters.values()))
 
         supporting = []
         for item in images:
             if item is primary or not item.get("path"):
+                continue
+            if str(item.get("role") or "supporting") not in ("supporting", "prop"):
                 continue
             if len(supporting) >= 2:
                 break
@@ -241,7 +292,7 @@ class AnimatedVideoRenderer:
                 ))
             except (OSError, ValueError):
                 continue
-        return main, supporting
+        return main, supporting, pose_characters
 
     # ── Background and board ───────────────────────────────────────────────────
 
@@ -275,14 +326,29 @@ class AnimatedVideoRenderer:
         explanation = str(scene.get("explanation") or scene.get("educational_emphasis") or "").strip()
         y = 108
         layout = []
-        for element in elements[:7]:
+        for element in elements[:9]:
             if not isinstance(element, dict):
                 continue
             kind = str(element.get("type", "label")).lower()
             content = str(element.get("content", "")).strip()
-            if not content or kind == "character":
+            data = element.get("data") if isinstance(element.get("data"), dict) else {}
+            if kind == "character":
+                continue
+            if not content:
+                if kind == "metric":
+                    content = f"{data.get('value', '')} {data.get('label', '')}".strip()
+                elif kind == "flowchart":
+                    content = " -> ".join(str(s) for s in data.get("steps", []) or [])
+                elif kind == "timeline":
+                    content = " -> ".join(
+                        str(event.get("label", ""))
+                        for event in data.get("events", []) or []
+                        if isinstance(event, dict)
+                    )
+            if not content:
                 continue
             detail = str(element.get("detail", "")).strip()[:160]
+            source = str(element.get("source", "")).strip()[:40]
             try:
                 reveal = float(element.get("reveal_at", 0.0) or 0.0)
             except (TypeError, ValueError):
@@ -290,17 +356,26 @@ class AnimatedVideoRenderer:
             reveal = min(0.85, max(0.0, reveal))
             position = str(element.get("position") or "center").lower()
 
-            if kind == "diagram":
-                height = 108
+            if kind in ("diagram", "flowchart"):
+                height = 112
+                width = BOARD_W - 110
+            elif kind == "timeline":
+                height = 142
+                width = BOARD_W - 110
+            elif kind == "comparison":
+                height = 176
+                width = BOARD_W - 110
+            elif kind == "metric":
+                height = 116
                 width = BOARD_W - 110
             elif kind == "chart":
-                height = 156
+                height = 170
                 width = BOARD_W - 110
             elif kind == "list":
-                height = min(200, 34 * max(1, len(content.split("\\n"))) + 24)
+                height = min(200, 34 * max(1, len(_content_lines(content))) + 24)
                 width = BOARD_W - 110
-            elif kind in ("equation", "highlight"):
-                height = 82
+            elif kind in ("equation", "highlight", "quote", "callout"):
+                height = 88
                 width = BOARD_W - 110
             else:
                 lines = max(1, len(_wrap(content, 56)))
@@ -310,8 +385,9 @@ class AnimatedVideoRenderer:
                 break
             x = 44 if position != "right" else 74
             layout.append({
-                "type": kind, "content": content[:180], "detail": detail,
-                "reveal_at": reveal, "x": x, "y": y, "width": width, "height": height,
+                "type": kind, "content": content[:180], "detail": detail, "data": data,
+                "source": source, "reveal_at": reveal, "x": x, "y": y,
+                "width": width, "height": height,
             })
             y += height + 16
 
@@ -319,6 +395,7 @@ class AnimatedVideoRenderer:
             "start_time": scene["start_time"], "end_time": scene["end_time"],
             "title": title[:90], "explanation": explanation[:420],
             "elements": layout,
+            "sources": [str(label)[:40] for label in (scene.get("sources") or [])][:6],
             "emphasis": str(scene.get("educational_emphasis", ""))[:140],
             "motion_intent": str(scene.get("motion_intent", ""))[:180],
             "seed": _seed(str(scene.get("scene_id", idx))) % 10000,
@@ -328,58 +405,134 @@ class AnimatedVideoRenderer:
         kind = element["type"]
         content = element["content"]
         detail = element["detail"]
+        data = element.get("data") or {}
         x, y, w = element["x"], element["y"], element["width"]
         ink = _with_alpha(self.theme["ink"], alpha)
         accent = _with_alpha(self.accent, alpha)
+        white = (255, 255, 255, alpha)
+        muted = _with_alpha(_shade(self.theme["ink"], 0.78), alpha)
 
         if kind == "title":
             draw.text((x, y), content[:62], font=_font(32, True), fill=ink)
             draw.line([x, y + 44, x + min(w, len(content) * 18), y + 44], fill=accent, width=5)
         elif kind == "highlight":
             draw.rounded_rectangle([x, y, x + w, y + 58], radius=12, fill=_with_alpha(self.accent, min(alpha, 230)))
-            draw.text((x + 18, y + 15), content[:62], font=_font(21, True), fill=(255, 255, 255, alpha))
+            draw.text((x + 18, y + 15), content[:62], font=_font(21, True), fill=white)
         elif kind == "equation":
             draw.rounded_rectangle([x, y, x + w, y + 60], radius=10, fill=(255, 255, 255, min(alpha, 220)), outline=accent, width=3)
             draw.text((x + 18, y + 16), content[:58], font=_font(23, True), fill=ink)
-        elif kind == "diagram":
-            parts = [p.strip() for p in content.replace("->", "→").split("→") if p.strip()][:4]
+        elif kind in ("diagram", "flowchart"):
+            steps = data.get("steps") if isinstance(data.get("steps"), list) else []
+            parts = [str(s).strip() for s in steps if str(s).strip()][:5]
+            if not parts:
+                parts = [p.strip() for p in content.replace("->", "→").split("→") if p.strip()][:5]
             if len(parts) < 2:
                 parts = [content[:30]]
-            box_w = min(178, (w - 20) // len(parts) - 18)
+            box_w = min(178, (w - 20) // max(1, len(parts)) - 18)
             for i, part in enumerate(parts):
                 bx = x + i * (box_w + 20)
                 color = _with_alpha(self.accent, alpha) if i % 2 == 0 else _with_alpha(_shade(self.theme["ink"], 0.82), alpha)
                 draw.rounded_rectangle([bx, y + 16, bx + box_w, y + 78], radius=10, fill=color)
-                draw.text((bx + 12, y + 34), part[:18], font=_font(16, True), fill=(255, 255, 255, alpha))
+                for line_no, line in enumerate(_wrap(part, 18)[:2]):
+                    draw.text((bx + 12, y + 28 + line_no * 19), line[:20], font=_font(15, True), fill=white)
                 if i < len(parts) - 1:
                     draw.line([bx + box_w + 2, y + 47, bx + box_w + 16, y + 47], fill=accent, width=4)
                     draw.polygon([(bx + box_w + 18, y + 47), (bx + box_w + 11, y + 42), (bx + box_w + 11, y + 52)], fill=accent)
+        elif kind == "timeline":
+            events = data.get("events") if isinstance(data.get("events"), list) else []
+            events = [e for e in events if isinstance(e, dict)][:5]
+            if not events:
+                labels = [p.strip() for p in content.replace("->", "→").split("→") if p.strip()][:5]
+                events = [{"label": label, "detail": ""} for label in labels]
+            if events:
+                line_y = y + 38
+                draw.line([x + 14, line_y, x + w - 18, line_y], fill=accent, width=4)
+                step = (w - 40) / max(1, len(events) - 1) if len(events) > 1 else 0
+                for i, event in enumerate(events):
+                    ex = x + 18 + i * step
+                    draw.ellipse([ex - 8, line_y - 8, ex + 8, line_y + 8], fill=accent, outline=white, width=2)
+                    label = str(event.get("label", ""))[:22]
+                    note = str(event.get("detail", ""))[:24]
+                    draw.text((ex - 34, line_y - 34), label, font=_font(14, True), fill=ink)
+                    if note:
+                        draw.text((ex - 34, line_y + 16), note, font=_font(12), fill=muted)
+        elif kind == "comparison":
+            left = data.get("left") if isinstance(data.get("left"), dict) else {}
+            right = data.get("right") if isinstance(data.get("right"), dict) else {}
+            if not left and not right:
+                pieces = content.split(" vs ", 1)
+                left = {"title": pieces[0], "points": []}
+                right = {"title": pieces[1] if len(pieces) > 1 else "", "points": []}
+            gap = 14
+            panel_w = (w - gap) // 2
+            for side, panel, color in (
+                (0, left, _with_alpha(self.accent, alpha)),
+                (1, right, _with_alpha(_shade(self.theme["ink"], 0.78), alpha)),
+            ):
+                px = x + side * (panel_w + gap)
+                draw.rounded_rectangle([px, y + 8, px + panel_w, y + 160], radius=10, fill=(255, 255, 255, min(alpha, 230)), outline=color, width=3)
+                draw.rectangle([px, y + 8, px + panel_w, y + 40], fill=color)
+                draw.text((px + 10, y + 15), str(panel.get("title", "") or "—")[:28], font=_font(15, True), fill=white)
+                points = panel.get("points") if isinstance(panel.get("points"), list) else []
+                for pi, point in enumerate([str(p) for p in points][:3]):
+                    draw.text((px + 12, y + 54 + pi * 30), "• " + point[:30], font=_font(14), fill=ink)
+        elif kind == "metric":
+            value = str(data.get("value") or content).strip()[:22]
+            label = str(data.get("label") or detail or "").strip()[:42]
+            draw.rounded_rectangle([x, y + 4, x + w, y + 102], radius=14, fill=(255, 255, 255, min(alpha, 225)), outline=accent, width=3)
+            draw.text((x + 22, y + 14), value, font=_font(42, True), fill=accent)
+            if label:
+                draw.text((x + 24, y + 70), label, font=_font(15), fill=muted)
         elif kind == "chart":
-            items = [i.strip() for i in content.split(",") if i.strip()][:7]
-            if items:
-                max_h = 92
-                bar_w = min(62, (w - 30) // len(items) - 12)
-                draw.line([x + 8, y + max_h, x + w - 8, y + max_h], fill=ink, width=3)
-                for i, item in enumerate(items):
-                    height = 24 + (_seed(item) % 5) * 14
+            labels = data.get("labels") if isinstance(data.get("labels"), list) else []
+            values = data.get("values") if isinstance(data.get("values"), list) else []
+            bars = []
+            if labels and values:
+                bars = [(str(label), _number(value)) for label, value in zip(labels, values)][:7]
+            if not bars:
+                items = [i.strip() for i in content.split(",") if i.strip()][:7]
+                for item in items:
+                    label, _, raw_value = item.partition(":")
+                    value = _number(raw_value) if raw_value.strip() else 24 + (_seed(item) % 5) * 14
+                    bars.append((label.strip() or item[:11], value))
+            if bars:
+                max_h = 100
+                top = y + 18
+                max_value = max([abs(value) for _, value in bars] + [1.0])
+                bar_w = min(62, (w - 40) // len(bars) - 12)
+                draw.line([x + 8, top + max_h, x + w - 8, top + max_h], fill=ink, width=3)
+                for i, (label, value) in enumerate(bars):
+                    height = max(10, int(max_h * abs(value) / max_value))
                     bx = x + 18 + i * (bar_w + 12)
-                    draw.rectangle([bx, y + max_h - height, bx + bar_w, y + max_h], fill=_with_alpha(self.accent, alpha))
-                    draw.text((bx, y + max_h + 8), item[:11], font=_font(12), fill=ink)
+                    draw.rectangle([bx, top + max_h - height, bx + bar_w, top + max_h], fill=accent)
+                    draw.text((bx, top + max_h + 7), str(label)[:11], font=_font(12), fill=ink)
+                    draw.text((bx, top + max_h - height - 18), str(value)[:7], font=_font(11, True), fill=muted)
         elif kind == "list":
-            items = content.split("\\n")[:5]
+            items = _content_lines(content) or [content]
             for i, item in enumerate(items):
                 draw.ellipse([x + 4, y + i * 34 + 5, x + 22, y + i * 34 + 23], fill=accent)
-                draw.text((x + 12, y + i * 34 + 8), str(i + 1), font=_font(12, True), fill=(255, 255, 255, alpha))
+                draw.text((x + 12, y + i * 34 + 8), str(i + 1), font=_font(12, True), fill=white)
                 draw.text((x + 32, y + i * 34 + 2), item[:58], font=_font(19), fill=ink)
         elif kind == "arrow":
             draw.line([x, y + 20, x + w - 30, y + 20], fill=accent, width=4)
             draw.polygon([(x + w - 16, y + 20), (x + w - 34, y + 10), (x + w - 34, y + 30)], fill=accent)
             draw.text((x + 8, y + 30), content[:64], font=_font(18), fill=ink)
+        elif kind in ("quote", "callout"):
+            draw.rounded_rectangle([x, y + 4, x + w, y + 76], radius=12, fill=(255, 255, 255, min(alpha, 220)), outline=accent, width=2)
+            draw.rectangle([x, y + 4, x + 8, y + 76], fill=accent)
+            prefix = "“" if kind == "quote" else "!"
+            draw.text((x + 22, y + 14), f"{prefix} {content}"[:78], font=_font(17, True), fill=ink)
         else:
             for line_no, line in enumerate(_wrap(content, 56)[:3]):
                 draw.text((x + 4, y + line_no * 34), line[:64], font=_font(20), fill=ink)
-        if detail:
-            draw.text((x + 4, y + element["height"] - 24), "↳ " + detail[:62], font=_font(14), fill=_with_alpha(_shade(self.theme["ink"], 0.78), alpha))
+        if detail and kind not in ("metric", "timeline", "comparison"):
+            draw.text((x + 4, y + element["height"] - 24), "↳ " + detail[:62], font=_font(14), fill=muted)
+        source = str(element.get("source") or "").strip()
+        if source:
+            badge = f"[{source}]"
+            badge_w = max(36, len(badge) * 9 + 14)
+            draw.rounded_rectangle([x + w - badge_w, y + 2, x + w, y + 24], radius=8, fill=_with_alpha(self.accent, min(alpha, 230)))
+            draw.text((x + w - badge_w + 7, y + 6), badge, font=_font(12, True), fill=white)
 
     def _draw_board(self, beat: Dict[str, Any], idx: int, t: float) -> Image.Image:
         board = self.blank_board.copy()
@@ -390,6 +543,9 @@ class AnimatedVideoRenderer:
         draw.rectangle([0, 0, BOARD_W, 10], fill=_with_alpha(self.accent, 255))
         draw.text((34, 26), beat["title"][:58], font=_font(27, True), fill=ink)
         draw.line([34, 68, min(BOARD_W - 34, 34 + len(beat["title"]) * 16), 68], fill=self.accent, width=4)
+        if beat.get("sources"):
+            source_text = "Sources: " + " · ".join(beat["sources"][:4])
+            draw.text((BOARD_W - 34 - len(source_text) * 7, 30), source_text[:62], font=_font(12, True), fill=_with_alpha(_shade(self.theme["ink"], 0.72), 230))
 
         duration = max(0.1, beat["end_time"] - beat["start_time"])
         progress = _clamp((t - beat["start_time"]) / duration)
@@ -584,6 +740,34 @@ class AnimatedVideoRenderer:
                 return scene, idx
         return self.scenes[-1], len(self.scenes) - 1
 
+    def _pose_for_scene(self, scene: Dict[str, Any]) -> str:
+        presenter = scene.get("presenter") or {}
+        gesture = str(presenter.get("gesture") or "").lower()
+        expression = str(presenter.get("expression") or "").lower()
+        if gesture == "pointing":
+            return "pointing"
+        if gesture == "writing":
+            return "writing"
+        if gesture == "explaining":
+            return "explaining"
+        if gesture in ("resting", "idle"):
+            return "idle"
+        if expression in ("happy", "excited", "thinking", "concerned"):
+            return expression
+        return "default"
+
+    def _broll_at(self, t: float):
+        for clip in self.broll_clips:
+            frame = clip.frame_at(t)
+            if frame is None:
+                continue
+            local = clip.local_time(t)
+            fade_in = _smooth(local / 0.45)
+            fade_out = _smooth((clip.duration - local) / 0.55)
+            alpha = _clamp(min(fade_in, fade_out))
+            return frame, alpha, clip
+        return None
+
     # ── Frame / video ──────────────────────────────────────────────────────────
 
     def render_frame(self, t: float) -> Image.Image:
@@ -611,8 +795,9 @@ class AnimatedVideoRenderer:
         glow_x = int(PRESENTER_W / 2 + camera.shift_x * 18)
         draw.ellipse([glow_x - 120, 96, glow_x + 120, 336], outline=_with_alpha(self.accent, 40), width=3)
 
-        if self.main_character:
-            sprite = self.main_character.animate(
+        character = self.pose_characters.get(self._pose_for_scene(scene)) or self.main_character
+        if character:
+            sprite = character.animate(
                 t, camera, self.motion, self.global_seed,
                 mouth_state=self._mouth_state(t), blink=self._blink_state(t),
             )
@@ -630,6 +815,19 @@ class AnimatedVideoRenderer:
             x = BOARD_X + BOARD_W - 218 - support_idx * 172
             y = 372 + int(math.sin(2 * math.pi * 0.21 * t + support_idx) * 7 * self.motion)
             composite_character(frame, sprite, (x, y), shadow=False)
+
+        broll = self._broll_at(t)
+        if broll:
+            broll_frame, alpha, clip = broll
+            if alpha >= 0.999:
+                frame.paste(broll_frame, (0, 0))
+            elif alpha > 0.01:
+                frame.paste(Image.blend(frame.copy(), broll_frame, alpha), (0, 0))
+            if alpha > 0.5:
+                overlay = ImageDraw.Draw(frame)
+                label = f"{clip.purpose.upper()} · {clip.label}"
+                overlay.rectangle([0, FRAME_H - 42, FRAME_W, FRAME_H], fill=(9, 15, 25))
+                overlay.text((24, FRAME_H - 31), label[:118], font=_font(15, True), fill=(240, 245, 255))
 
         # No full-frame accent sweep here: the frame is RGB, so an RGBA fill
         # with a low alpha would be drawn as a solid diagonal stripe.
@@ -668,6 +866,9 @@ class AnimatedVideoRenderer:
             process.kill()
             process.wait()
             raise
+        finally:
+            for clip in self.broll_clips:
+                clip.close()
         if code != 0:
             raise RuntimeError(f"FFmpeg cinematic render failed: {stderr[-800:]}")
 

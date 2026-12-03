@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .database import engine, Base
-from .routers import auth, projects, files
+from .routers import auth, projects, files, knowledge
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -32,6 +32,7 @@ app.add_middleware(
 app.include_router(auth.router,     prefix="/api/v1/auth",     tags=["auth"])
 app.include_router(projects.router, prefix="/api/v1/projects", tags=["projects"])
 app.include_router(files.router,    prefix="/api/v1/files",    tags=["files"])
+app.include_router(knowledge.router, prefix="/api/v1/projects", tags=["knowledge"])
 
 
 @app.get("/api/health", tags=["health"])

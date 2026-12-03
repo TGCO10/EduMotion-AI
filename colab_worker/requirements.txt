@@ -1,0 +1,16 @@
+# Google Colab GPU runtime (T4) dependencies for the LTX-Video worker.
+# Colab already provides torch; keep it satisfied instead of forcing a reinstall.
+torch>=2.4
+diffusers>=0.32.0
+transformers>=4.44.0
+accelerate>=1.0.0
+safetensors>=0.4.0
+sentencepiece>=0.2.0
+huggingface-hub>=0.26.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.17
+pydantic>=2.9.0
+imageio[ffmpeg]>=2.36.0
+imageio-ffmpeg>=0.5.1
+pyngrok>=7.2.0

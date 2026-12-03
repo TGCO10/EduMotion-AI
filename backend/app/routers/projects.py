@@ -6,9 +6,13 @@ from typing import List
 from datetime import datetime
 
 from ..models import User, Project, RenderJob, ProcessingStatus
-from ..schemas import ProjectCreate, ProjectUpdate, ProjectOut, TranscriptOut, StoryboardOut, RenderJobOut
+from ..schemas import (
+    FlowPromptsOut, ProjectCreate, ProjectUpdate, ProjectOut, TranscriptOut,
+    StoryboardOut, RenderJobOut,
+)
 from ..security import get_current_user, get_db
 from ..animation.avatar import normalize_avatar_config
+from ..knowledge import normalize_knowledge_config
 
 router = APIRouter()
 
@@ -33,6 +37,9 @@ async def create_project(
         description=payload.description,
         avatar_config=normalize_avatar_config(
             payload.avatar_config.model_dump(exclude_unset=True) if payload.avatar_config else None
+        ),
+        knowledge_config=normalize_knowledge_config(
+            payload.knowledge_config.model_dump() if payload.knowledge_config else None
         ),
         status=ProcessingStatus.PENDING,
     )
@@ -83,6 +90,10 @@ async def update_project(
         merged = normalize_avatar_config(project.avatar_config)
         merged.update(payload.avatar_config.model_dump(exclude_unset=True))
         project.avatar_config = normalize_avatar_config(merged)
+    if payload.knowledge_config is not None:
+        merged_knowledge = normalize_knowledge_config(project.knowledge_config)
+        merged_knowledge.update(payload.knowledge_config.model_dump(exclude_unset=True))
+        project.knowledge_config = normalize_knowledge_config(merged_knowledge)
     project.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(project)
@@ -253,6 +264,29 @@ async def get_storyboard(
     if not sb:
         raise HTTPException(status_code=404, detail="Storyboard not yet available.")
     return sb
+
+
+@router.get("/{project_id}/flow/prompts", response_model=FlowPromptsOut)
+async def get_flow_prompts(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return copy-ready Google Flow character-sheet and B-roll prompts."""
+    from ..models import Storyboard
+    from ..flow import build_flow_prompts
+
+    result = await db.execute(select(Project).where(Project.id == project_id))
+    project = _own_or_404(result.scalar_one_or_none(), current_user)
+    storyboard = None
+    try:
+        sb_result = await db.execute(
+            select(Storyboard).where(Storyboard.project_id == project_id)
+        )
+        storyboard = sb_result.scalar_one_or_none()
+    except Exception:
+        storyboard = None
+    return build_flow_prompts(project, storyboard, project.avatar_config)
 
 
 @router.post("/{project_id}/storyboard/regenerate", status_code=202)

@@ -88,9 +88,38 @@ def _load_character_images(session, project_id: str):
             "path": str(path),
             "label": str(meta.get("label") or row.display_name or "Character"),
             "role": str(meta.get("role") or "presenter"),
+            "pose": str(meta.get("pose") or "default"),
             "is_primary": bool(meta.get("is_primary", False)),
         })
     return images
+
+
+def _load_broll_clips(session, project_id: str):
+    """Resolve imported Flow B-roll clips into renderer-ready dictionaries."""
+    from ..models import ProjectAsset
+    from ..storage import project_root
+
+    rows = (
+        session.query(ProjectAsset)
+        .filter_by(project_id=project_id, asset_type="broll_clip")
+        .order_by(ProjectAsset.created_at.asc())
+        .all()
+    )
+    clips = []
+    for row in rows:
+        path = project_root(project_id) / row.relative_path
+        if not path.exists():
+            continue
+        meta = row.metadata_ or {}
+        clips.append({
+            "id": row.id,
+            "path": str(path),
+            "label": str(meta.get("label") or row.display_name or "B-roll"),
+            "purpose": str(meta.get("purpose") or "concept"),
+            "start_time": float(meta.get("start_time") or 0.0),
+            "duration": float(meta.get("duration") or 4.0),
+        })
+    return clips
 
 
 @celery_app.task(bind=True, max_retries=2, name="pipeline.run_full_pipeline")
@@ -104,6 +133,9 @@ def run_full_pipeline(self, project_id: str, job_id: str):
     from ..transcription import transcribe_audio
     from ..document_extraction import extract_document
     from ..ai_analysis import analyse_lecture
+    from ..knowledge import (
+        build_context, index_project_documents, research_project_topic, retrieve_chunks,
+    )
     from ..lipsync import generate_lipsync_cues
     from ..animation.presenter import generate_presenter_frames
     from ..animation.board import generate_board_frames
@@ -152,45 +184,55 @@ def run_full_pipeline(self, project_id: str, job_id: str):
             session.add(t)
         session.commit()
 
-        # ── Stage 3: document extraction ──────────────────────────────────────
-        documents = session.query(Project).filter_by(id=project_id).first().documents
-        document_context = ""
-        for doc in documents:
-            doc_path = str(original_dir(project_id) / doc.filename)
-            if Path(doc_path).exists():
-                try:
-                    text = extract_document(doc_path)
-                    doc.extracted_text = text[:50000]  # cap
-                    document_context += f"\n\n[{doc.filename}]\n{text[:8000]}"
-                except Exception as e:
-                    document_context += f"\n\n[{doc.filename}: extraction failed: {e}]"
-        session.commit()
+        # ── Stage 3: knowledge base (documents + optional web research) ───────
+        _update_job(session, job_id, "running", "building_knowledge")
+        _update_project_status(session, project_id, ProcessingStatus.ANALYSING)
+
+        index_project_documents(session, project_id)
+        project = session.query(Project).filter_by(id=project_id).first()
+        research_summary, _ = research_project_topic(
+            session,
+            project,
+            topic=project.title,
+            context=transcript_data["full_text"][:2500],
+        )
+
+        query = f"{project.title}\n{transcript_data['full_text'][:4000]}"
+        ranked_chunks = retrieve_chunks(session, project_id, query, top_k=12)
+        knowledge_context, knowledge_sources = build_context(ranked_chunks)
+        research_context = f"[Web research synthesis]\n{research_summary}" if research_summary else ""
 
         # ── Stage 4: AI analysis → storyboard ────────────────────────────────
         _update_job(session, job_id, "running", "generating_storyboard")
-        _update_project_status(session, project_id, ProcessingStatus.ANALYSING)
+        _update_project_status(session, project_id, ProcessingStatus.STORYBOARDING)
 
         storyboard_data = analyse_lecture(
             transcript_text=transcript_data["full_text"],
-            document_context=document_context or None,
+            document_context=None,
             duration_seconds=duration,
             transcript_segments=transcript_data.get("segments"),
+            knowledge_context=knowledge_context or None,
+            research_context=research_context or None,
+            research_sources=knowledge_sources,
         )
         _update_job(session, job_id, "running", "generating_storyboard")
         _update_project_status(session, project_id, ProcessingStatus.STORYBOARDING)
 
         existing_sb = session.query(Storyboard).filter_by(project_id=project_id).first()
         scenes_json = [s.model_dump() for s in storyboard_data.scenes]
+        sources_json = [s.model_dump() for s in storyboard_data.sources]
         if existing_sb:
             existing_sb.version += 1
             existing_sb.main_topic = storyboard_data.main_topic
             existing_sb.scenes = scenes_json
+            existing_sb.research_sources = sources_json
             existing_sb.updated_at = datetime.utcnow()
         else:
             sb = Storyboard(
                 project_id=project_id,
                 main_topic=storyboard_data.main_topic,
                 scenes=scenes_json,
+                research_sources=sources_json,
             )
             session.add(sb)
         session.commit()
@@ -243,6 +285,8 @@ def run_full_pipeline(self, project_id: str, job_id: str):
             output_path=out_path,
             avatar_config=project.avatar_config,
             character_images=_load_character_images(session, project_id),
+            broll_clips=_load_broll_clips(session, project_id),
+            scene_assets_dir=str(assets_dir(project_id, "scenes")),
         )
 
         # ── Stage 9: validate output ──────────────────────────────────────────
@@ -282,7 +326,7 @@ def run_full_pipeline(self, project_id: str, job_id: str):
 def regenerate_storyboard_task(project_id: str):
     """Regenerate only the storyboard data for an existing project (no re-render)."""
     from ..models import Project, Transcript, Storyboard, ProcessingStatus
-    from ..storage import processed_dir
+    from ..knowledge import build_context, retrieve_chunks
     from ..ai_analysis import analyse_lecture
 
     session = _get_db_session()
@@ -292,22 +336,33 @@ def regenerate_storyboard_task(project_id: str):
         if not transcript or not transcript.full_text:
             raise RuntimeError("No transcript available. Run full processing first.")
 
+        query = f"{project.title}\n{transcript.full_text[:4000]}"
+        ranked_chunks = retrieve_chunks(session, project_id, query, top_k=12)
+        knowledge_context, knowledge_sources = build_context(ranked_chunks)
+
         storyboard_data = analyse_lecture(
             transcript_text=transcript.full_text,
             document_context=None,
             duration_seconds=project.audio_duration_seconds or 0,
             transcript_segments=transcript.segments,
+            knowledge_context=knowledge_context or None,
+            research_sources=knowledge_sources,
         )
 
         sb = session.query(Storyboard).filter_by(project_id=project_id).first()
         scenes_json = [s.model_dump() for s in storyboard_data.scenes]
+        sources_json = [s.model_dump() for s in storyboard_data.sources]
         if sb:
             sb.version += 1
             sb.main_topic = storyboard_data.main_topic
             sb.scenes = scenes_json
+            sb.research_sources = sources_json
             sb.updated_at = datetime.utcnow()
         else:
-            sb = Storyboard(project_id=project_id, main_topic=storyboard_data.main_topic, scenes=scenes_json)
+            sb = Storyboard(
+                project_id=project_id, main_topic=storyboard_data.main_topic,
+                scenes=scenes_json, research_sources=sources_json,
+            )
             session.add(sb)
         session.commit()
         return {"status": "storyboard_regenerated"}
@@ -319,7 +374,7 @@ def regenerate_storyboard_task(project_id: str):
 def rerender_video_task(self, project_id: str, job_id: str):
     """Re-render the video with the saved avatar settings, reusing existing AI data."""
     from ..models import Project, ProcessingStatus
-    from ..storage import original_dir, processed_dir, output_dir
+    from ..storage import original_dir, processed_dir, output_dir, assets_dir
     from ..audio import validate_video_output
     from ..rendering.renderer import render_video
 
@@ -353,6 +408,8 @@ def rerender_video_task(self, project_id: str, job_id: str):
             output_path=out_path,
             avatar_config=project.avatar_config,
             character_images=_load_character_images(session, project_id),
+            broll_clips=_load_broll_clips(session, project_id),
+            scene_assets_dir=str(assets_dir(project_id, "scenes")),
         )
 
         _update_job(session, job_id, "running", "validating_output")

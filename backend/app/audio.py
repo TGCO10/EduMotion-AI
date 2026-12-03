@@ -59,6 +59,38 @@ def validate_audio_with_ffprobe(filepath: str) -> Dict[str, Any]:
     }
 
 
+def probe_video(filepath: str) -> Dict[str, Any]:
+    """Return basic video metadata without requiring an audio stream."""
+    cmd = [
+        "ffprobe", "-v", "quiet", "-print_format", "json",
+        "-show_format", "-show_streams", filepath,
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        raise RuntimeError("ffprobe not found. Install FFmpeg and ensure it is in PATH.")
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("ffprobe timed out while reading video.")
+    if result.returncode != 0:
+        raise RuntimeError(f"ffprobe rejected video: {result.stderr[:500]}")
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError("ffprobe returned unexpected output.")
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if not video:
+        raise RuntimeError("No video stream found in uploaded file.")
+    fmt = data.get("format", {})
+    duration = float(fmt.get("duration") or video.get("duration") or 0)
+    return {
+        "duration": duration,
+        "codec": video.get("codec_name", "unknown"),
+        "width": int(video.get("width") or 0),
+        "height": int(video.get("height") or 0),
+    }
+
+
 def validate_video_output(filepath: str) -> Dict[str, Any]:
     """Validate a rendered MP4: it must contain both video and audio streams."""
     cmd = [

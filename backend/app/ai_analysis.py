@@ -27,6 +27,8 @@ class VisualElement(BaseModel):
     position: str = "center"
     detail: str = ""
     reveal_at: float = Field(0.0, ge=0.0, le=1.0)
+    data: Dict[str, Any] = Field(default_factory=dict)
+    source: str = ""
 
 
 class ScenePresenter(BaseModel):
@@ -51,11 +53,25 @@ class Scene(BaseModel):
     title: str = ""
     explanation: str = ""
     motion_intent: str = ""
+    # LTX-Video sees only the visual description. Crisp teaching text is rendered
+    # separately by Pillow/FFmpeg so letters and formulas never get garbled.
+    visual_prompt: str = ""
+    slide_overlay_text: str = ""
+    sources: List[str] = Field(default_factory=list)
+
+
+class SourceRef(BaseModel):
+    label: str
+    title: str = ""
+    url: str = ""
+    kind: str = "document"
+    locator: str = ""
 
 
 class StoryboardData(BaseModel):
     main_topic: str
     scenes: List[Scene]
+    sources: List[SourceRef] = Field(default_factory=list)
 
 
 STORYBOARD_SYSTEM_PROMPT = """
@@ -88,23 +104,58 @@ PRESENTER / CAMERA:
 
 BOARD CONTENT:
 The board must TEACH, not decorate. Use real terms, numbers, equations, steps
-and cause/effect relationships taken from the transcript or documents.
+and cause/effect relationships taken from the transcript or knowledge context.
 - Give each beat a short title (max 8 words) and an explanation of 1-2 sentences
   that a learner could follow without hearing the audio.
 - visual_elements types: title | label | diagram | equation | list | chart |
-  highlight | arrow | character
+  highlight | arrow | character | flowchart | timeline | comparison | metric |
+  quote | callout
 - Each element needs concise content (max 90 chars), optional one-line detail,
   and reveal_at: a number from 0.0 to 0.85 showing the fraction of the beat at
   which it should appear. Reveal elements progressively in teaching order.
-- Use "diagram" for processes with arrows (e.g. "Light -> Chlorophyll -> Sugar"),
-  "equation" for formulas, "list" for enumerating items, "chart" for comparisons.
+- Use "diagram" for simple chains (e.g. "Light -> Chlorophyll -> Sugar"),
+  "flowchart" for multi-step processes, "timeline" for chronological events,
+  "comparison" for two ideas side by side, "metric" for one important number,
+  "quote" for a short source quote, "equation" for formulas, "list" for items,
+  and "chart" for quantitative comparisons.
+- Use the optional "data" object for structured visuals. For example:
+  chart: {"labels": ["A", "B"], "values": [30, 70]}
+  timeline: {"events": [{"label": "1990", "detail": "..."}, ...]}
+  flowchart: {"steps": ["Step 1", "Step 2", "Step 3"]}
+  comparison: {"left": {"title": "...", "points": ["..."]},
+               "right": {"title": "...", "points": ["..."]}}
+  metric: {"value": "78%", "label": "efficiency"}
 - Use "character" only when another uploaded character should react; put the
   character's name/label in content.
 - animation_instructions should describe the continuous camera and board motion.
 
+VISUAL GENERATION (LTX-VIDEO) AND TEXT OVERLAY:
+- visual_prompt describes ONLY the moving illustration for this beat: the setting,
+  characters, objects, actions, camera movement and mood. It must contain NO text,
+  letters, numbers, formulas, captions, logos or readable UI. Write it as a visual
+  scene a video model can draw, for example: "a friendly teacher points at a
+  glowing leaf while sunlight particles flow into a simple plant, soft whiteboard
+  doodle, gentle push-in". Never put an equation or a bullet list in visual_prompt.
+- slide_overlay_text is the exact crisp text a deterministic Pillow/FFmpeg layer
+  will draw over the visual. Use 1-5 short lines separated by real newlines: a
+  title, a key formula, a definition, or 2-4 bullet points. Keep it under 220
+  characters. Put every formula and every number here, never in visual_prompt.
+- The visual and the text must teach the same idea, but they must not duplicate
+  the whole explanation. The generated animation is the background; the overlay
+  is the readable teaching layer.
+
+KNOWLEDGE AND CITATIONS:
+- A knowledge-base context may be supplied with labels such as [K1] and [W1].
+- Prefer its verified facts, numbers and definitions. Never invent a citation.
+- When an element uses a specific source, set "source": "K1". Add every label
+  used by the beat to the beat's "sources" array.
+- The top-level "sources" array must contain one object for each label you use:
+  {"label": "K1", "title": "...", "url": "...", "kind": "document|web", "locator": "..."}.
+
 Return ONLY valid JSON in this exact schema:
 {
   "main_topic": "string",
+  "sources": [{"label": "K1", "title": "...", "url": "", "kind": "document", "locator": "Page 2"}],
   "scenes": [
     {
       "scene_id": "beat_1",
@@ -114,14 +165,18 @@ Return ONLY valid JSON in this exact schema:
       "title": "Short chapter title",
       "explanation": "One or two teaching sentences.",
       "motion_intent": "Continuous action description",
+      "visual_prompt": "Teacher gestures beside a simple glowing plant; sunlight particles flow into the leaves; doodle whiteboard, gentle push-in, no text",
+      "slide_overlay_text": "Photosynthesis\\n6CO2 + 6H2O -> C6H12O6 + 6O2\\nLight energy becomes chemical energy",
       "presenter": {
         "expression": "neutral", "gesture": "explaining",
         "head_movement": "tilt", "camera": "medium", "energy": "normal"
       },
       "visual_elements": [
-        {"type": "title", "content": "...", "position": "top",
-         "detail": "", "reveal_at": 0.0}
+        {"type": "flowchart", "content": "Input -> Process -> Output",
+         "position": "center", "detail": "", "reveal_at": 0.1,
+         "data": {"steps": ["Input", "Process", "Output"]}, "source": "K1"}
       ],
+      "sources": ["K1"],
       "animation_instructions": "Camera pushes in as the diagram builds.",
       "scene_transition": "dissolve",
       "educational_emphasis": "The single key takeaway"
@@ -135,6 +190,20 @@ STORYBOARD_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
         "main_topic": {"type": "string"},
+        "sources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "title": {"type": "string"},
+                    "url": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "locator": {"type": "string"},
+                },
+                "required": ["label"],
+            },
+        },
         "scenes": {
             "type": "array",
             "items": {
@@ -147,6 +216,8 @@ STORYBOARD_SCHEMA: Dict[str, Any] = {
                     "title": {"type": "string"},
                     "explanation": {"type": "string"},
                     "motion_intent": {"type": "string"},
+                    "visual_prompt": {"type": "string"},
+                    "slide_overlay_text": {"type": "string"},
                     "presenter": {
                         "type": "object",
                         "properties": {
@@ -168,15 +239,21 @@ STORYBOARD_SCHEMA: Dict[str, Any] = {
                                 "position": {"type": "string"},
                                 "detail": {"type": "string"},
                                 "reveal_at": {"type": "number"},
+                                "data": {"type": "object"},
+                                "source": {"type": "string"},
                             },
                             "required": ["type", "content"],
                         },
                     },
+                    "sources": {"type": "array", "items": {"type": "string"}},
                     "animation_instructions": {"type": "string"},
                     "scene_transition": {"type": "string"},
                     "educational_emphasis": {"type": "string"},
                 },
-                "required": ["scene_id", "start_time", "end_time", "transcript_ref"],
+                "required": [
+                    "scene_id", "start_time", "end_time", "transcript_ref",
+                    "visual_prompt", "slide_overlay_text",
+                ],
             },
         },
     },
@@ -231,6 +308,43 @@ def _parse_time(value: Any) -> float:
     return numbers[-1]
 
 
+_FORMULA_HINT = re.compile(r"[=^_\\]|\b\d+\s*[+\-*/]\s*\d+")
+
+
+def _fallback_visual_prompt(scene: Scene) -> str:
+    """Build a text-free LTX prompt when the model omits ``visual_prompt``."""
+    candidates = [scene.title, scene.motion_intent]
+    clean = []
+    for candidate in candidates:
+        text = re.sub(r"\s+", " ", str(candidate or "")).strip()
+        if not text:
+            continue
+        # Do not leak equations or number-heavy captions into a diffusion prompt.
+        if _FORMULA_HINT.search(text) or len(re.findall(r"\d", text)) >= 3:
+            continue
+        clean.append(text)
+    if not clean:
+        clean.append("A friendly teacher gestures beside a simple doodle diagram of the current idea")
+    return ". ".join(dict.fromkeys(clean))[:900]
+
+
+def _fallback_slide_overlay_text(scene: Scene) -> str:
+    """Build a readable teaching overlay when the model omits it."""
+    lines: List[str] = []
+    if scene.title.strip():
+        lines.append(scene.title.strip())
+    if scene.explanation.strip():
+        lines.append(scene.explanation.strip())
+    if len(lines) < 2:
+        for element in scene.visual_elements:
+            if element.type == "character" or not element.content.strip():
+                continue
+            lines.append(element.content.strip())
+            if len(lines) >= 4:
+                break
+    return "\n".join(dict.fromkeys(line for line in lines if line))[:500]
+
+
 def _normalise_storyboard(data: StoryboardData, duration: float) -> StoryboardData:
     """Make AI output safe for a continuous render (coverage, order, limits)."""
     duration = max(float(duration or 0), 1.0)
@@ -246,19 +360,29 @@ def _normalise_storyboard(data: StoryboardData, duration: float) -> StoryboardDa
         scene.end_time = max(scene.start_time + 0.5, float(scene.end_time))
         if scene.scene_transition.lower() in ("cut", "wipe"):
             scene.scene_transition = "dissolve"
-        scene.visual_elements = scene.visual_elements[:8]
+        scene.visual_elements = scene.visual_elements[:9]
         for element in scene.visual_elements:
             element.content = element.content[:180]
             element.detail = element.detail[:220]
+            element.source = element.source[:40]
             element.reveal_at = min(0.85, max(0.0, float(element.reveal_at)))
+            if not isinstance(element.data, dict):
+                element.data = {}
+        scene.sources = [str(label)[:40] for label in scene.sources[:8]]
         scene.title = scene.title[:120] or scene.educational_emphasis[:120] or f"Chapter {idx + 1}"
         scene.explanation = scene.explanation[:600] or scene.educational_emphasis[:600]
+        scene.visual_prompt = scene.visual_prompt.strip()[:900] or _fallback_visual_prompt(scene)
+        overlay = scene.slide_overlay_text.strip().replace("\\n", "\n")[:500]
+        scene.slide_overlay_text = overlay or _fallback_slide_overlay_text(scene)
 
     scenes[0].start_time = 0.0
     # Close gaps and force full coverage without overlapping.
     for idx in range(len(scenes) - 1):
         if scenes[idx + 1].start_time < scenes[idx].end_time:
             scenes[idx + 1].start_time = scenes[idx].end_time
+        elif scenes[idx + 1].start_time > scenes[idx].end_time:
+            # Extend the earlier visual so later transcript timings do not shift.
+            scenes[idx].end_time = scenes[idx + 1].start_time
         if scenes[idx + 1].end_time <= scenes[idx + 1].start_time:
             scenes[idx + 1].end_time = min(duration, scenes[idx + 1].start_time + 0.5)
     scenes[-1].end_time = duration
@@ -268,6 +392,13 @@ def _normalise_storyboard(data: StoryboardData, duration: float) -> StoryboardDa
             scenes[idx].end_time = scenes[idx + 1].start_time
 
     data.scenes = scenes
+    data.sources = data.sources[:20]
+    for source in data.sources:
+        source.label = source.label[:40]
+        source.title = source.title[:300]
+        source.url = source.url[:1000]
+        source.kind = source.kind[:40] or "document"
+        source.locator = source.locator[:120]
     return data
 
 
@@ -276,11 +407,19 @@ def analyse_lecture(
     document_context: Optional[str],
     duration_seconds: float,
     transcript_segments: Optional[List[Dict[str, Any]]] = None,
+    knowledge_context: Optional[str] = None,
+    research_context: Optional[str] = None,
+    research_sources: Optional[List[Dict[str, Any]]] = None,
 ) -> StoryboardData:
     """Send the transcript to Gemini and return a validated continuous timeline."""
-    context_section = ""
+    context_parts = []
     if document_context:
-        context_section = f"\n\n## Supporting Document Context\n{document_context[:6000]}"
+        context_parts.append(f"## Supporting Document Context\n{document_context[:6000]}")
+    if knowledge_context:
+        context_parts.append(f"## Knowledge Base Context (cite these labels)\n{knowledge_context[:12000]}")
+    if research_context:
+        context_parts.append(f"## Current Web Research (cite these labels)\n{research_context[:6000]}")
+    context_section = ("\n\n" + "\n\n".join(context_parts)) if context_parts else ""
 
     segment_section = ""
     if transcript_segments:
@@ -306,7 +445,16 @@ def analyse_lecture(
     try:
         raw = _call_gemini(prompt)
         data = json.loads(_extract_json(raw))
-        return _normalise_storyboard(StoryboardData.model_validate(data), duration_seconds)
+        storyboard = _normalise_storyboard(StoryboardData.model_validate(data), duration_seconds)
+        if research_sources and not storyboard.sources:
+            storyboard.sources = [SourceRef(**{
+                "label": str(item.get("label", "")),
+                "title": str(item.get("title", "")),
+                "url": str(item.get("url", "")),
+                "kind": str(item.get("kind", "web")),
+                "locator": str(item.get("locator", "")),
+            }) for item in research_sources if isinstance(item, dict) and item.get("label")]
+        return storyboard
     except (RuntimeError, json.JSONDecodeError, ValidationError) as exc:
         if not ALLOW_OFFLINE_FALLBACK:
             raise
@@ -354,6 +502,14 @@ def _offline_storyboard(
             title=topic_title if i == 0 else f"Part {i + 1}",
             explanation=excerpt[:300],
             motion_intent="Presenter leans toward the board while the next idea appears.",
+            visual_prompt=(
+                "A friendly teacher gestures beside a simple doodle diagram while soft "
+                "particles and arrows animate the current idea, whiteboard illustration, "
+                "gentle push-in"
+            ),
+            slide_overlay_text=(
+                f"{topic_title if i == 0 else f'Part {i + 1}'}\n{excerpt[:180]}"
+            ),
         ))
 
     return StoryboardData(
